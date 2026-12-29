@@ -1085,7 +1085,7 @@ impl Searcher {
                 select: None,
                 row: None,
                 top: Vec::new(),
-                error: Some("Searching stopped working. Restart Anything.".into()),
+                error: Some("Searching stopped working. Restart Something.".into()),
                 elapsed: Duration::ZERO,
             });
         }

@@ -121,7 +121,7 @@ def pack_tree() -> Path:
 
 
 def create(daytona: Daytona, platform: str, macos_region: str | None):
-    labels = {"project": "anything", "purpose": "ci"}
+    labels = {"project": "something", "purpose": "ci"}
     if platform == "linux":
         return daytona.v2.create_from_build(LINUX_IMAGE, labels=labels, resources=LINUX_RESOURCES)
     return daytona.v2.create_macos("base-macos", region=macos_region, labels=labels)
@@ -171,9 +171,9 @@ def check(
         sandbox.wait(timeout=START_TIMEOUT)
         print(f"[{platform}] sandbox {sandbox.id} is {sandbox.state}", flush=True)
         home = sandbox.exec('printf %s "$HOME"').stdout
-        sandbox.fs.upload_file(tarball, f"{home}/anything.tar.gz")
-        workdir = f"{home}/anything"
-        unpack = f"rm -rf {workdir} && mkdir {workdir} && tar -xzf {home}/anything.tar.gz -C {workdir}"
+        sandbox.fs.upload_file(tarball, f"{home}/something.tar.gz")
+        workdir = f"{home}/something"
+        unpack = f"rm -rf {workdir} && mkdir {workdir} && tar -xzf {home}/something.tar.gz -C {workdir}"
         setup = MACOS_SETUP if platform == "macos" else ""
         script = f"{unpack}\n{setup}\ncd {workdir}\n{CHECKS}"
         results[platform] = run(sandbox, script, home, platform, sandboxes.stopping)

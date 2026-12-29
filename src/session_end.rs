@@ -91,7 +91,7 @@ mod platform {
         #[test]
         fn quitting_is_refused_only_with_unsaved_changes() {
             // A delegate without the method, as winit's.
-            let class = ClassBuilder::new(c"AnythingTestDelegate", class!(NSObject)).unwrap().register();
+            let class = ClassBuilder::new(c"SomethingTestDelegate", class!(NSObject)).unwrap().register();
             assert!(add_method(class));
             // SAFETY: `new` is NSObject's, and the other method was added with these types.
             let ask = || unsafe {
@@ -251,7 +251,7 @@ mod platform {
             CreateWindowExW, DestroyWindow, IsWindowVisible, SendMessageW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
         };
 
-        /// Signing out used to end Anything with the edits, also while its window was hidden.
+        /// Signing out used to end Something with the edits, also while its window was hidden.
         #[test]
         fn unsaved_changes_hold_up_the_end_of_the_session() {
             // SAFETY: an empty hidden window of a system class, destroyed below on this thread.
@@ -259,7 +259,7 @@ mod platform {
                 CreateWindowExW(
                     WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                     w!("STATIC"),
-                    w!("Anything test"),
+                    w!("Something test"),
                     WS_POPUP,
                     0,
                     0,

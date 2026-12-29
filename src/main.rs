@@ -29,7 +29,7 @@ fn main() -> eframe::Result {
         std::process::exit(mft_helper::run_helper(&pipe));
     }
 
-    // Closing the window keeps Anything running in the notification area, so starting the same
+    // Closing the window keeps Something running in the notification area, so starting the same
     // executable again means "show me the window". Also when the first one is only just starting.
     if hotkey::defer_to_running_instance() {
         return Ok(());
@@ -46,7 +46,7 @@ fn main() -> eframe::Result {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Anything")
+            .with_title("Something")
             .with_inner_size([1200.0, 760.0])
             .with_min_inner_size([640.0, 400.0])
             .with_icon(app_icon()),
@@ -62,12 +62,12 @@ fn main() -> eframe::Result {
     };
     let result = memory::patiently(|| {
         eframe::run_native(
-            "Anything",
+            "Something",
             options,
             Box::new(|cc| {
                 #[cfg(windows)]
                 set_taskbar_icon(cc);
-                Ok(Box::new(app::AnythingApp::new(cc)))
+                Ok(Box::new(app::SomethingApp::new(cc)))
             }),
         )
     });

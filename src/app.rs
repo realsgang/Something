@@ -109,7 +109,7 @@ struct EditorConfirm {
 enum CloseStep {
     Exit,
     Hide,
-    /// Say once that Anything keeps running, before hiding for the first time.
+    /// Say once that Something keeps running, before hiding for the first time.
     NoticeThenHide,
 }
 
@@ -265,7 +265,7 @@ enum RowAction {
     CopyName,
 }
 
-pub struct AnythingApp {
+pub struct SomethingApp {
     indexer: Indexer,
     searcher: Searcher,
     drives: Vec<Drive>,
@@ -373,7 +373,7 @@ pub struct AnythingApp {
     save_shortcut: bool,
 }
 
-impl AnythingApp {
+impl SomethingApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut app = Self::with_drives(cc, fixed_drives());
         // The hotkey and tray icon exist on Windows only.
@@ -424,7 +424,7 @@ impl AnythingApp {
         )));
 
         let nothing_searched = Searched { query: String::new(), options, sort };
-        AnythingApp {
+        SomethingApp {
             indexer,
             searcher,
             drives,
@@ -589,7 +589,7 @@ impl AnythingApp {
         }
     }
 
-    /// Says once, the first time closing the window would hide it, that Anything keeps running and
+    /// Says once, the first time closing the window would hide it, that Something keeps running and
     /// how to quit. It is a dialog rather than a tray balloon, because Windows drops those silently
     /// while notifications are off, which would use up the only time this is shown.
     fn close_notice_modal(&mut self, ctx: &egui::Context) {
@@ -600,9 +600,9 @@ impl AnythingApp {
         let mut exit = false;
         let modal = egui::Modal::new(egui::Id::unique("close-notice")).show(ctx, |ui| {
             ui.set_width(440.0);
-            ui.heading("Anything keeps running");
+            ui.heading("Something keeps running");
             ui.label(format!(
-                "Closing the window keeps Anything in the notification area, so {} can open quick search from anywhere.",
+                "Closing the window keeps Something in the notification area, so {} can open quick search from anywhere.",
                 self.hotkey
             ));
             if let Some(err) = &self.hotkey_error {
@@ -1186,7 +1186,7 @@ impl AnythingApp {
     // ── Keyboard ──
 
     /// Takes this frame's key presses. A row action (Enter and the like) is returned, to run
-    /// with [`AnythingApp::run_key_action`] once the search box has taken this frame's typing.
+    /// with [`SomethingApp::run_key_action`] once the search box has taken this frame's typing.
     fn handle_keys(&mut self, ctx: &egui::Context) -> Option<RowAction> {
         // Settings, Help and an open menu take Enter and the arrows for their own buttons, not for
         // the results, and keep egui's Tab order.
@@ -1460,7 +1460,7 @@ impl AnythingApp {
                         .add_enabled(self.helper_start.is_none(), egui::Button::new("⚡ Fast NTFS indexing").small())
                         .on_hover_text(
                             "Starts a small helper with administrator rights (one UAC prompt) that reads the NTFS master \
-                             file table: indexing takes seconds instead of minutes. Anything itself keeps running without them.",
+                             file table: indexing takes seconds instead of minutes. Something itself keeps running without them.",
                         )
                         .clicked()
                 {
@@ -1870,7 +1870,7 @@ impl AnythingApp {
         let modal = egui::Modal::new(egui::Id::unique("confirm-elevated-editor")).show(ctx, |ui| {
             ui.set_width(420.0);
             ui.heading("Run the editor as administrator?");
-            ui.label("Anything is running as administrator, so the external editor would too.");
+            ui.label("Something is running as administrator, so the external editor would too.");
             ui.add_space(4.0);
             ui.label(RichText::new(&confirm.command).monospace());
             match &confirm.program {
@@ -1947,7 +1947,7 @@ impl AnythingApp {
                     ui.strong("Quick search");
                     quick_toggled = ui
                         .checkbox(&mut self.quick_search, "Search from anywhere with a hotkey")
-                        .on_hover_text("Closing the window then keeps Anything running in the notification area; use Exit to quit.")
+                        .on_hover_text("Closing the window then keeps Something running in the notification area; use Exit to quit.")
                         .changed();
                     ui.add_enabled_ui(self.quick_search, |ui| {
                         ui.horizontal(|ui| {
@@ -2203,7 +2203,7 @@ fn drive_chip(ui: &mut egui::Ui, s: &crate::indexer::VolumeStatus) {
                     tip.push_str(&format!(" (last update {})", ago(at)));
                 }
             } else if let Some(err) = &s.watch_error {
-                tip.push_str(&format!("\nChanges are not followed right now ({err}); Anything keeps trying"));
+                tip.push_str(&format!("\nChanges are not followed right now ({err}); Something keeps trying"));
             }
             if s.skipped > 0 {
                 tip.push_str(&format!("\n{} items could not be read and are missing", group_digits(s.skipped)));
@@ -2268,7 +2268,7 @@ fn decode_sort(s: &str) -> Sort {
     Sort { key, descending: dir == "desc" }
 }
 
-impl eframe::App for AnythingApp {
+impl eframe::App for SomethingApp {
     /// Also runs while the window is hidden, when `ui` does not: everything that has to keep going
     /// then (the tray icon, indexing for the bar, closing) belongs here.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -2383,15 +2383,15 @@ mod tests {
     }
 
     /// The app without drives, showing the results of `query` on an index with these files in `C:\`.
-    fn app_showing(files: &[&str], query: &str) -> AnythingApp {
-        let mut app = AnythingApp::with_drives(&eframe::CreationContext::_new_kittest(egui::Context::default()), Vec::new());
+    fn app_showing(files: &[&str], query: &str) -> SomethingApp {
+        let mut app = SomethingApp::with_drives(&eframe::CreationContext::_new_kittest(egui::Context::default()), Vec::new());
         app.query = query.into();
         update_index(&mut app, files);
         app
     }
 
     /// An index with only these files arrives, and the search has run on it.
-    fn update_index(app: &mut AnythingApp, files: &[&str]) {
+    fn update_index(app: &mut SomethingApp, files: &[&str]) {
         let mut b = crate::index::VolumeBuilder::new('C');
         for (size, name) in files.iter().enumerate() {
             b.push(name, 0, 0, size as u64, 0);
@@ -2400,7 +2400,7 @@ mod tests {
         search(app);
     }
 
-    fn search(app: &mut AnythingApp) {
+    fn search(app: &mut SomethingApp) {
         app.submit_search();
         let start = Instant::now();
         while app.needs_search || app.searching {
@@ -2410,7 +2410,7 @@ mod tests {
         }
     }
 
-    fn selected_name(app: &AnythingApp) -> Option<&str> {
+    fn selected_name(app: &SomethingApp) -> Option<&str> {
         app.selected.map(|hit| app.shown.volume(hit.vol).name(hit.idx))
     }
 
@@ -2471,7 +2471,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = app_showing(&[], "");
         app.set_status("Failed");
-        let since = |app: &mut AnythingApp, visible| {
+        let since = |app: &mut SomethingApp, visible| {
             app.window_visible = visible;
             let mut output = ctx.run_ui(Default::default(), |ui| app.status_bar(ui, &ctx));
             output.textures_delta.clear();
@@ -2489,7 +2489,7 @@ mod tests {
         let mut app = app_showing(&["a1.txt", "a2.txt"], "a");
         app.request_select(0);
         let path = app.preview_request.clone().expect("the preview is being read");
-        let wait_for_preview = |app: &mut AnythingApp| {
+        let wait_for_preview = |app: &mut SomethingApp| {
             let start = Instant::now();
             while app.preview.is_none() {
                 app.poll();

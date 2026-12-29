@@ -185,7 +185,7 @@ pub fn open(path: &Path) -> io::Result<()> {
 
 /// Runs `open` or `xdg-open` to the end (callers are on a worker thread). They hand the item to
 /// its application and exit. A dropped child is never waited for, so each one used to stay a
-/// zombie until Anything quit, and a launcher that failed (no application for the file) was
+/// zombie until Something quit, and a launcher that failed (no application for the file) was
 /// reported as success.
 #[cfg(not(windows))]
 fn run_launcher(cmd: &mut Command) -> io::Result<()> {
@@ -214,8 +214,8 @@ pub fn reveal(path: &Path) -> io::Result<()> {
     }
 }
 
-/// `%SystemRoot%\explorer.exe`. A bare `explorer` is looked up in Anything's own folder before
-/// System32 and `PATH`, so an `explorer.exe` next to a portable `Anything.exe` would run instead.
+/// `%SystemRoot%\explorer.exe`. A bare `explorer` is looked up in Something's own folder before
+/// System32 and `PATH`, so an `explorer.exe` next to a portable `Something.exe` would run instead.
 #[cfg(windows)]
 fn explorer_exe() -> io::Result<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
@@ -343,12 +343,12 @@ mod sheet {
     }
 }
 
-/// The editor command: `ANYTHING_EDITOR`, `VISUAL`, `EDITOR`, else Notepad. Elsewhere `VISUAL`
+/// The editor command: `SOMETHING_EDITOR`, `VISUAL`, `EDITOR`, else Notepad. Elsewhere `VISUAL`
 /// and `EDITOR` usually name terminal editors, which show nothing when started from a window, so
-/// the fallback after `ANYTHING_EDITOR` is the default text editor on macOS (`open -t`) and the
+/// the fallback after `SOMETHING_EDITOR` is the default text editor on macOS (`open -t`) and the
 /// desktop's default application (`xdg-open`) elsewhere.
 pub fn default_editor() -> String {
-    let vars: &[&str] = if cfg!(windows) { &["ANYTHING_EDITOR", "VISUAL", "EDITOR"] } else { &["ANYTHING_EDITOR"] };
+    let vars: &[&str] = if cfg!(windows) { &["SOMETHING_EDITOR", "VISUAL", "EDITOR"] } else { &["SOMETHING_EDITOR"] };
     vars.iter()
         .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()))
         .unwrap_or_else(|| FALLBACK_EDITOR.to_string())
@@ -566,7 +566,7 @@ mod tests {
         assert!(select_arg(Path::new(r#"C:\dir\a" /root,"C:\Windows"#)).is_err());
     }
 
-    /// Show in folder ran a bare `explorer`, which an `explorer.exe` next to Anything overrides.
+    /// Show in folder ran a bare `explorer`, which an `explorer.exe` next to Something overrides.
     #[cfg(windows)]
     #[test]
     fn explorer_is_started_from_the_windows_folder() {
@@ -583,7 +583,7 @@ mod tests {
     fn shell_items_are_not_confused_with_programs_beside_them() {
         use windows_sys::Win32::UI::Shell::{GPFIDL_DEFAULT, SHGetPathFromIDListEx};
         let _com = ComApartment::enter();
-        let dir = std::env::temp_dir().join(format!("anything-shell-item-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("something-shell-item-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("Invoices")).unwrap();
         std::fs::write(dir.join("Readme"), "text").unwrap();
         for program in ["Invoices.exe", "Invoices.bat", "Readme.exe", "Gone.exe", "Gone.bat"] {
@@ -610,7 +610,7 @@ mod tests {
     fn resolves_bare_names_on_path() {
         let cmd = resolve_program("cmd").unwrap();
         assert!(cmd.file_name().unwrap().eq_ignore_ascii_case("cmd.exe"), "{}", cmd.display());
-        assert!(resolve_program("anything-no-such-editor").is_err());
+        assert!(resolve_program("something-no-such-editor").is_err());
     }
 
     /// Empty and relative `PATH` entries, and relative editor paths, used to be resolved against
@@ -619,7 +619,7 @@ mod tests {
     #[test]
     fn never_resolves_against_the_current_directory() {
         use std::ffi::OsString;
-        let rel = format!(r"target\anything-relative-path-{}", std::process::id());
+        let rel = format!(r"target\something-relative-path-{}", std::process::id());
         let dir = std::env::current_dir().unwrap().join(&rel);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("planted.cmd"), "@echo off\r\n").unwrap();
@@ -640,7 +640,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn file_name_cannot_inject_commands() {
-        let dir = std::env::temp_dir().join(format!("anything-editor-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("something-editor-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let shim = dir.join("shim.cmd");
         std::fs::write(&shim, "@echo off\r\n>\"%~dp0args.txt\" echo(%*\r\n").unwrap();
@@ -666,12 +666,12 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn launches_the_program_that_was_resolved() {
-        let dir = std::env::temp_dir().join(format!("anything-editor-resolved-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("something-editor-resolved-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let shim = dir.join("shim.cmd");
         std::fs::write(&shim, "@echo off\r\n>\"%~dp0args.txt\" echo(%*\r\n").unwrap();
 
-        let status = editor_command(&shim, "anything-no-such-editor -n", Path::new("file.txt")).status().unwrap();
+        let status = editor_command(&shim, "something-no-such-editor -n", Path::new("file.txt")).status().unwrap();
         let args = std::fs::read_to_string(dir.join("args.txt"));
         let _ = std::fs::remove_dir_all(&dir);
 

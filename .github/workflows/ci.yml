@@ -71,7 +71,7 @@ jobs:
 
   supply-chain:
     name: Dependency policy
-    # Both tools only read Cargo.lock and crate metadata; deny.toml lists every platform Anything
+    # Both tools only read Cargo.lock and crate metadata; deny.toml lists every platform Something
     # ships on, so one runner checks them all.
     runs-on: ubuntu-latest
     steps:

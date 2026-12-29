@@ -4,7 +4,7 @@
 //! them: elevated, every action it takes (opening files, running the editor, writing caches and
 //! backups) would run as administrator on state that unelevated programs of the same user can
 //! change. So the window stays unelevated, and "fast NTFS indexing" starts this small helper
-//! elevated instead (`Anything.exe --mft-helper <pipe>`, one UAC prompt).
+//! elevated instead (`Something.exe --mft-helper <pipe>`, one UAC prompt).
 //!
 //! The helper only reads volumes. It connects to a named pipe the window created, answers
 //! "index drive X" requests with progress and the index in the cache format, and exits when the
@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 /// Command-line switch that runs the helper instead of the window.
 pub const HELPER_ARG: &str = "--mft-helper";
-const PIPE_PREFIX: &str = r"\\.\pipe\anything-mft-";
+const PIPE_PREFIX: &str = r"\\.\pipe\something-mft-";
 const MAX_ERROR_BYTES: u32 = 64 * 1024;
 /// Same bound as a cache file.
 const MAX_INDEX_BYTES: u64 = 4 << 30;
@@ -432,7 +432,7 @@ impl MftHelper {
 
 // ─── The helper's side ──────────────────────────────────────────────────────
 
-/// Entry point of `Anything.exe --mft-helper <pipe>`; returns the process exit code.
+/// Entry point of `Something.exe --mft-helper <pipe>`; returns the process exit code.
 pub fn run_helper(pipe: &std::ffi::OsStr) -> i32 {
     let Some(name) = pipe.to_str().filter(|n| valid_pipe_name(n)) else { return 2 };
     let Ok(mut conn) = open_client(name) else { return 3 };
@@ -442,7 +442,7 @@ pub fn run_helper(pipe: &std::ffi::OsStr) -> i32 {
     }
 }
 
-/// Only pipes Anything creates: `\\.\pipe\anything-mft-<pid>-<hex>`.
+/// Only pipes Something creates: `\\.\pipe\something-mft-<pid>-<hex>`.
 fn valid_pipe_name(name: &str) -> bool {
     name.strip_prefix(PIPE_PREFIX)
         .is_some_and(|rest| !rest.is_empty() && rest.len() <= 40 && rest.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
@@ -451,7 +451,7 @@ fn valid_pipe_name(name: &str) -> bool {
 /// Opens the window's pipe. With `SECURITY_IDENTIFICATION`, the pipe's server (or a program that
 /// took the name first) can learn who connected but cannot act with the helper's elevated token.
 /// While another program holds the pipe, waits for the window to turn it away. The pipe must
-/// belong to the process its name gives: only that Anything is answered with a drive's file names,
+/// belong to the process its name gives: only that Something is answered with a drive's file names,
 /// not another program that serves a pipe with this name.
 #[cfg_attr(not(windows), allow(clippy::never_loop))]
 fn open_client(name: &str) -> io::Result<std::fs::File> {
@@ -473,7 +473,7 @@ fn open_client(name: &str) -> io::Result<std::fs::File> {
             Ok(pipe) => {
                 let window = name.strip_prefix(PIPE_PREFIX).and_then(|rest| rest.split('-').next()?.parse().ok());
                 if window.is_none() || win::server_process_id(&pipe) != window {
-                    return Err(io::Error::other("the pipe does not belong to the Anything window it names"));
+                    return Err(io::Error::other("the pipe does not belong to the Something window it names"));
                 }
                 return Ok(pipe);
             }
@@ -1024,7 +1024,7 @@ mod tests {
     }
 
     /// A second server under the same name is refused, so no other program can stand in for
-    /// the window; and the helper only accepts Anything's own pipe names.
+    /// the window; and the helper only accepts Something's own pipe names.
     #[test]
     fn pipes_cannot_be_hijacked() {
         let name = pipe_name("b2");

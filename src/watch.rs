@@ -605,7 +605,7 @@ mod tests {
         use crate::index::patch::Deferred;
         use std::sync::atomic::AtomicUsize;
         use std::time::Instant;
-        let plain = std::env::temp_dir().join(format!("anything-watch-{}", std::process::id()));
+        let plain = std::env::temp_dir().join(format!("something-watch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&plain);
         std::fs::create_dir_all(plain.join("keep")).unwrap();
         std::fs::write(plain.join("keep").join("old.txt"), "old").unwrap();

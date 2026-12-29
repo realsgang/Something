@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- This fork of [Anything](https://github.com/PierrunoYT/Anything) is now called Something: the
+  program, installers, settings, data folder and installer id have their own names, so it can be
+  installed next to Anything. Settings and indexes of Anything are not taken over. The
+  environment variable `ANYTHING_EDITOR` is now `SOMETHING_EDITOR`. Entries for 0.2.0 and earlier
+  describe Anything.
+
 ## [0.2.0] - 2026-12-23
 
 ### Added

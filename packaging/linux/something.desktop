@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Anything
+Name=Something
 GenericName=File Search
 Comment=Find any file on your computer as fast as you can type
-Exec=anything
-Icon=anything
+Exec=something
+Icon=something
 Terminal=false
 Categories=Utility;FileTools;System;
 Keywords=search;find;files;everything;

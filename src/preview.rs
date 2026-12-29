@@ -35,7 +35,7 @@ const IMAGE_PREVIEW_BYTES: usize = 4 * (IMAGE_PREVIEW_SIDE as usize).pow(2);
 const TEXT_ROOM: usize = 8 * EDIT_MAX_BYTES as usize;
 /// Shown, and given as the reason for not editing, when the memory runs out.
 const NO_MEMORY: &str = "not enough memory";
-/// Backups left in the backup folder this long are deleted when Anything starts.
+/// Backups left in the backup folder this long are deleted when Something starts.
 const STALE_BACKUP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 pub enum Content {
@@ -787,7 +787,7 @@ fn backup_dir() -> PathBuf {
     if cfg!(test) {
         // One folder for every test run: backup names already carry the process id, and each
         // backup is deleted when its save completes, so nothing builds up between runs (MIN-04).
-        std::env::temp_dir().join("anything-test-backup")
+        std::env::temp_dir().join("something-test-backup")
     } else {
         crate::index::data_dir().join("backup")
     }
@@ -955,7 +955,7 @@ mod tests {
     /// Writes a fixture. The folder is shared by every run and each name belongs to one test, so
     /// a run overwrites the files of the last one instead of leaving a new folder behind.
     fn temp(name: &str, bytes: &[u8]) -> PathBuf {
-        let dir = std::env::temp_dir().join("anything-test-preview");
+        let dir = std::env::temp_dir().join("something-test-preview");
         fs::create_dir_all(&dir).unwrap();
         let p = dir.join(name);
         fs::write(&p, bytes).unwrap();
@@ -1046,7 +1046,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn backups_do_not_write_through_junctions() {
-        let dir = std::env::temp_dir().join(format!("anything-backup-junction-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("something-backup-junction-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let target = dir.join("target");
         fs::create_dir_all(&target).unwrap();
@@ -1064,7 +1064,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn trailing_dot_names_are_previewed_and_saved_themselves() {
-        let dir = std::env::temp_dir().join(format!("anything-preview-dots-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("something-preview-dots-{}", std::process::id()));
         let vdir = crate::util::fs_path(&dir.to_string_lossy());
         fs::create_dir_all(&vdir).unwrap();
         fs::write(vdir.join("report.txt"), "OTHER").unwrap();
@@ -1291,7 +1291,7 @@ mod tests {
     #[test]
     fn failed_write_keeps_a_copy_of_the_original() {
         let path = temp("failed-write.txt", b"original");
-        let dir = std::env::temp_dir().join(format!("anything-backup-failed-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("something-backup-failed-{}", std::process::id()));
         // A read-only handle makes both the write and the restore fail.
         let mut file = fs::File::open(&path).unwrap();
         let err = write_in_place(&mut file, b"new content", &dir).unwrap_err();
@@ -1308,7 +1308,7 @@ mod tests {
     #[test]
     fn backups_are_readable_by_their_owner_only() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("anything-backup-private-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("something-backup-private-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let backup = write_backup(&dir, &mut &b"secret"[..]).unwrap();
         let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
@@ -1320,7 +1320,7 @@ mod tests {
     #[test]
     fn successful_saves_leave_no_backup() {
         let path = temp("no-backup.txt", b"before");
-        let dir = std::env::temp_dir().join(format!("anything-backup-ok-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("something-backup-ok-{}", std::process::id()));
         let mut file = open_for_save(&path).unwrap();
         write_in_place(&mut file, b"after, and longer", &dir).unwrap();
         drop(file);
@@ -1333,7 +1333,7 @@ mod tests {
     /// Week-old ones are now swept at startup; recent ones may still be needed and stay.
     #[test]
     fn stale_backups_are_swept() {
-        let dir = std::env::temp_dir().join(format!("anything-backup-sweep-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("something-backup-sweep-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let old = dir.join("1-0-old.txt");
@@ -1355,7 +1355,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn backup_sweep_does_not_follow_junctions() {
-        let dir = std::env::temp_dir().join(format!("anything-backup-sweep-junction-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("something-backup-sweep-junction-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let target = dir.join("target");
         fs::create_dir_all(&target).unwrap();
@@ -1487,7 +1487,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn special_files_are_not_opened() {
-        let dir = std::env::temp_dir().join(format!("anything-fifo-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("something-fifo-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         for name in ["pipe", "pipe.png"] {
             let fifo = dir.join(name);
@@ -1523,7 +1523,7 @@ mod tests {
     /// listing stops as soon as a newer preview is requested.
     #[test]
     fn folder_listing_is_bounded_and_cancellable() {
-        let dir = std::env::temp_dir().join(format!("anything-preview-big-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("something-preview-big-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("Zed folder")).unwrap();
         for i in 0..DIR_LIMIT + 5 {

@@ -239,7 +239,7 @@ mod platform {
         TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_HOTKEY, WM_NULL, WNDCLASSW, WS_OVERLAPPED,
     };
 
-    const CLASS_NAME: &str = "AnythingBackgroundWindow";
+    const CLASS_NAME: &str = "SomethingBackgroundWindow";
     const HOTKEY_ID: i32 = 1;
     const TRAY_ID: u32 = 1;
     const WM_TRAY: u32 = WM_APP + 1;
@@ -494,7 +494,7 @@ mod platform {
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         data.uCallbackMessage = WM_TRAY;
         data.hIcon = small_icon();
-        for (slot, unit) in data.szTip.iter_mut().zip("Anything".encode_utf16()) {
+        for (slot, unit) in data.szTip.iter_mut().zip("Something".encode_utf16()) {
             *slot = unit;
         }
         // SAFETY: `data` is fully initialized for the flags it sets, and the version is the union
@@ -525,7 +525,7 @@ mod platform {
     }
 
     fn tray_menu(hwnd: HWND, (x, y): (i32, i32)) {
-        let items = [(MENU_OPEN, "Open Anything"), (MENU_SEARCH, "Quick search"), (MENU_EXIT, "Exit")];
+        let items = [(MENU_OPEN, "Open Something"), (MENU_SEARCH, "Quick search"), (MENU_EXIT, "Exit")];
         // SAFETY: the strings outlive the calls that read them. Taking the foreground first is what
         // Windows requires for the menu to close when the user clicks elsewhere, and the posted
         // message is its documented companion. The menu is destroyed on this thread.
@@ -788,7 +788,7 @@ mod platform {
         ok.then(|| String::from_utf16_lossy(&path[..len as usize]))
     }
 
-    /// If Anything is already running, asks it to show its window and returns `true`. Otherwise a
+    /// If Something is already running, asks it to show its window and returns `true`. Otherwise a
     /// second start would quietly load every index a second time.
     ///
     /// The window to ask exists only once the other instance has started up, so each instance
@@ -822,7 +822,7 @@ mod platform {
     fn instance_mutex_name(image: &str) -> String {
         let mut hasher = DefaultHasher::new();
         image.hash(&mut hasher);
-        format!(r"Local\Anything-{:016x}", hasher.finish())
+        format!(r"Local\Something-{:016x}", hasher.finish())
     }
 
     /// Takes the mutex `name` for this thread until it ends; `false` if another instance has it.
@@ -891,7 +891,7 @@ mod platform {
         #[test]
         fn only_one_instance_holds_the_mutex() {
             // Backslashes after the prefix are refused by Windows, and every start would go ahead.
-            let name = instance_mutex_name(&format!(r"c:\apps\test {}\anything.exe", std::process::id()));
+            let name = instance_mutex_name(&format!(r"c:\apps\test {}\something.exe", std::process::id()));
             let (taken_tx, taken) = mpsc::channel();
             let (end, ended) = mpsc::channel::<()>();
             let first_name = name.clone();

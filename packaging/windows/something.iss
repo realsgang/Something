@@ -1,31 +1,31 @@
 ; Inno Setup script for the Windows installer. Built by .github/workflows/release.yml:
-;   iscc /DAppVersion=X.Y.Z /DSourceExe=path\to\Anything.exe /DOutputDir=dist packaging\windows\anything.iss
+;   iscc /DAppVersion=X.Y.Z /DSourceExe=path\to\Something.exe /DOutputDir=dist packaging\windows\something.iss
 
 #ifndef AppVersion
   #error AppVersion must be defined (/DAppVersion=X.Y.Z)
 #endif
 #ifndef SourceExe
-  #define SourceExe "..\..\target\release\Anything.exe"
+  #define SourceExe "..\..\target\release\Something.exe"
 #endif
 #ifndef OutputDir
   #define OutputDir "..\..\dist"
 #endif
 
 [Setup]
-; The AppId identifies Anything for upgrades and uninstall; never change it.
-AppId={{6F1C8A52-3D4B-4E8F-9A71-2B5C0D9E4F13}
-AppName=Anything
+; The AppId identifies Something for upgrades and uninstall; never change it.
+AppId={{7B1137CB-5342-46DB-99FE-64FA8E1DB69C}
+AppName=Something
 AppVersion={#AppVersion}
-AppVerName=Anything {#AppVersion}
-AppPublisher=Pierruno
-AppPublisherURL=https://pierruno.dev/
-AppSupportURL=https://github.com/PierrunoYT/Anything/issues
-AppUpdatesURL=https://github.com/PierrunoYT/Anything/releases
-DefaultDirName={autopf}\Anything
-DefaultGroupName=Anything
+AppVerName=Something {#AppVersion}
+AppPublisher=realsgang
+AppPublisherURL=https://github.com/realsgang
+AppSupportURL=https://github.com/realsgang/Something/issues
+AppUpdatesURL=https://github.com/realsgang/Something/releases
+DefaultDirName={autopf}\Something
+DefaultGroupName=Something
 DisableProgramGroupPage=yes
 ; Installs for all users (Program Files) by default; the first page offers the current user instead.
-; Fast NTFS indexing starts Anything.exe elevated, so a copy that programs without administrator
+; Fast NTFS indexing starts Something.exe elevated, so a copy that programs without administrator
 ; rights can replace (a per-user install) would let them gain those rights.
 PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=dialog
@@ -36,14 +36,14 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 LicenseFile=..\..\LICENSE
 SetupIconFile=..\..\assets\logos\icon.ico
-UninstallDisplayIcon={app}\Anything.exe
-UninstallDisplayName=Anything
+UninstallDisplayIcon={app}\Something.exe
+UninstallDisplayName=Something
 OutputDir={#OutputDir}
-OutputBaseFilename=anything-v{#AppVersion}-windows-x64-setup
+OutputBaseFilename=something-v{#AppVersion}-windows-x64-setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-; Anything may be running in the notification area; close it before replacing the exe.
+; Something may be running in the notification area; close it before replacing the exe.
 CloseApplications=force
 RestartApplications=no
 
@@ -57,8 +57,8 @@ Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Anything"; Filename: "{app}\Anything.exe"
-Name: "{autodesktop}\Anything"; Filename: "{app}\Anything.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Something"; Filename: "{app}\Something.exe"
+Name: "{autodesktop}\Something"; Filename: "{app}\Something.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Anything.exe"; Description: "{cm:LaunchProgram,Anything}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Something.exe"; Description: "{cm:LaunchProgram,Something}"; Flags: nowait postinstall skipifsilent

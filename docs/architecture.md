@@ -119,7 +119,7 @@ Folder sizes are the sum of all files below them, propagated up the parent chain
 - **macOS** — the same single `/` volume as Linux. `walk::PSEUDO_FOLDERS` skips `/System/Volumes`
   (its `Data` volume is firmlinked to `/Users`, `/Applications` and so on, so walking it would
   index every user file twice) and `/dev`. `actions` uses `/usr/bin/open` (and `open -R` to reveal),
-  and the cache is under `~/Library/Caches/Anything`. `windows-sys` is a Windows-only dependency.
+  and the cache is under `~/Library/Caches/Something`. `windows-sys` is a Windows-only dependency.
 - **Local time** — on Windows `util` converts with the system time zone API; on Linux and macOS
   with the C library (`localtime_r`, `mktime` through `libc`, a dependency outside Windows only),
   so the Date Modified column and `dm:` dates follow `TZ` or `/etc/localtime`.
@@ -225,9 +225,9 @@ Folder sizes are the sum of all files below them, propagated up the parent chain
     index or changes is kept.
 - **NTFS helper** (`mft_helper.rs`) — the window never needs administrator rights.
   - **Start.** *Fast NTFS indexing* creates a named pipe with a random name, single instance
-    (`FILE_FLAG_FIRST_PIPE_INSTANCE`) and local only, then starts `Anything.exe --mft-helper
+    (`FILE_FLAG_FIRST_PIPE_INSTANCE`) and local only, then starts `Something.exe --mft-helper
     <pipe>` with the `runas` verb.
-  - **Connect.** The helper accepts only Anything's pipe names. It opens the pipe with
+  - **Connect.** The helper accepts only Something's pipe names. It opens the pipe with
     `SECURITY_IDENTIFICATION`, so whoever serves the pipe cannot impersonate its elevated token,
     and exits unless the pipe's server (`GetNamedPipeServerProcessId`) is the process whose id is
     in the pipe's name.
@@ -255,8 +255,8 @@ Folder sizes are the sum of all files below them, propagated up the parent chain
 
 ## Cache format
 
-`%LOCALAPPDATA%\Anything\index\<letter>.idx` (on Linux `$XDG_CACHE_HOME/anything/index/root.idx`,
-by default under `~/.cache`; on macOS `~/Library/Caches/Anything/index/root.idx`), little-endian:
+`%LOCALAPPDATA%\Something\index\<letter>.idx` (on Linux `$XDG_CACHE_HOME/something/index/root.idx`,
+by default under `~/.cache`; on macOS `~/Library/Caches/Something/index/root.idx`), little-endian:
 magic and version, drive letter (`/` on Linux and macOS), volume id (the volume serial number;
 on Linux and macOS the root's device number), source, build time, both name arenas, the entry
 table and the four sort orders. A cache whose volume id differs from the drive's (another disk
@@ -269,7 +269,7 @@ Each save writes and syncs its own staging file, `<letter>.<pid>-<n>.tmp`, creat
 concurrent saves never share one, and renames it into place, so readers always see a whole
 snapshot. The rename is skipped in two cases: the indexing job was superseded (checked under a
 process-wide lock, together with the rename), or the cache already holds a snapshot built later,
-for example by another Anything instance, of the same volume. The newest snapshot wins. Staging files more than an
+for example by another Something instance, of the same volume. The newest snapshot wins. Staging files more than an
 hour old are leftovers from a crash and are deleted.
 
 Loading reads at most 4 GiB and checks everything
@@ -362,7 +362,7 @@ the background thread) lives in `logic`, and these two parts work without the wi
   register that class name, a window only counts if its process runs the same executable
   (`QueryFullProcessImageNameW`, compared without case).
   The window appears only once the instance has started up, so `main` first takes the mutex
-  `Local\Anything-<hash of the executable's path>` and keeps it until the process ends. While
+  `Local\Something-<hash of the executable's path>` and keeps it until the process ends. While
   another instance has it, a second start looks for the window for up to 3 seconds. If none
   appears (quick search is off there), it starts normally; if the mutex is freed (that instance
   was exiting), it takes over at once.

@@ -1342,7 +1342,7 @@ mod tests {
         // A compacted index whose volume id was dropped was saved as another volume's cache.
         assert_eq!(v.volume_id, 0x1234_5678);
 
-        let dir = std::env::temp_dir().join(format!("anything-test-patch-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("something-test-patch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let file_path = dir.join("T.idx");
         disk.put(r"docs\new.txt", file(1, 1));

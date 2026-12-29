@@ -52,7 +52,7 @@ pub fn local_offset() -> i64 {
 
 /// `2026-10-13 14:05` for `ft` in local time, with the offset in effect at that moment, as
 /// `dm:` filters use for their dates ([`local_midnight`]); empty for unknown times. The time zone
-/// is read on each call, so a daylight-saving or time zone change while Anything runs applies.
+/// is read on each call, so a daylight-saving or time zone change while Something runs applies.
 pub fn format_local(ft: i64) -> String {
     if ft <= 0 { String::new() } else { format_filetime(ft, local_offset_at(ft)) }
 }

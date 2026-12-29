@@ -1,5 +1,5 @@
 [package]
-name = "anything"
+name = "something"
 version = "0.2.0"
 edition = "2024"
 description = "Instant file search for Windows, Linux and macOS: an Everything-style desktop app, with NTFS MFT indexing on Windows"
@@ -8,13 +8,13 @@ categories = ["filesystem", "gui"]
 license = "GPL-3.0-or-later"
 
 [[bin]]
-name = "Anything"
+name = "Something"
 path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0"
 crossbeam-channel = "0.5"
-# `clipboard`: the system clipboard (without it, copies stay inside Anything). `wayland` and
+# `clipboard`: the system clipboard (without it, copies stay inside Something). `wayland` and
 # `x11`: both Linux window systems; winit prefers Wayland when it is running.
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "persistence", "wayland", "x11"] }
 # egui 0.38 ships its emoji/icon fonts (🗀 🗋 ⚡ ⏶ ✔ …) only with this feature; without it they render as boxes.
@@ -62,32 +62,32 @@ objc2 = "0.6"
 winit = { version = "0.30", default-features = false }
 
 # Linux installers, built by .github/workflows/release.yml with cargo-deb and cargo-generate-rpm.
-# The binary is installed as `anything`, the usual lower-case command name.
+# The binary is installed as `something`, the usual lower-case command name.
 [package.metadata.deb]
-name = "anything"
-maintainer = "Pierruno <https://pierruno.dev/>"
-copyright = "Pierruno"
+name = "something"
+maintainer = "realsgang <https://github.com/realsgang>"
+copyright = "Pierruno (Anything), realsgang (changes in Something)"
 section = "utils"
 # `$auto` adds the shared libraries the binary links; xkbcommon is loaded at run time.
 depends = "$auto, libxkbcommon0"
 extended-description = "Instant file search: indexes every file and folder once and filters millions of entries on every keystroke."
 assets = [
-    ["target/release/Anything", "usr/bin/anything", "755"],
-    ["packaging/linux/anything.desktop", "usr/share/applications/anything.desktop", "644"],
-    ["assets/logos/icon.png", "usr/share/icons/hicolor/256x256/apps/anything.png", "644"],
-    ["README.md", "usr/share/doc/anything/README.md", "644"],
-    ["CHANGELOG.md", "usr/share/doc/anything/CHANGELOG.md", "644"],
+    ["target/release/Something", "usr/bin/something", "755"],
+    ["packaging/linux/something.desktop", "usr/share/applications/something.desktop", "644"],
+    ["assets/logos/icon.png", "usr/share/icons/hicolor/256x256/apps/something.png", "644"],
+    ["README.md", "usr/share/doc/something/README.md", "644"],
+    ["CHANGELOG.md", "usr/share/doc/something/CHANGELOG.md", "644"],
 ]
 
 [package.metadata.generate-rpm]
-name = "anything"
+name = "something"
 assets = [
-    { source = "target/release/Anything", dest = "/usr/bin/anything", mode = "755" },
-    { source = "packaging/linux/anything.desktop", dest = "/usr/share/applications/anything.desktop", mode = "644" },
-    { source = "assets/logos/icon.png", dest = "/usr/share/icons/hicolor/256x256/apps/anything.png", mode = "644" },
-    { source = "README.md", dest = "/usr/share/doc/anything/README.md", mode = "644", doc = true },
-    { source = "CHANGELOG.md", dest = "/usr/share/doc/anything/CHANGELOG.md", mode = "644", doc = true },
-    { source = "LICENSE", dest = "/usr/share/licenses/anything/LICENSE", mode = "644" },
+    { source = "target/release/Something", dest = "/usr/bin/something", mode = "755" },
+    { source = "packaging/linux/something.desktop", dest = "/usr/share/applications/something.desktop", mode = "644" },
+    { source = "assets/logos/icon.png", dest = "/usr/share/icons/hicolor/256x256/apps/something.png", mode = "644" },
+    { source = "README.md", dest = "/usr/share/doc/something/README.md", mode = "644", doc = true },
+    { source = "CHANGELOG.md", dest = "/usr/share/doc/something/CHANGELOG.md", mode = "644", doc = true },
+    { source = "LICENSE", dest = "/usr/share/licenses/something/LICENSE", mode = "644" },
 ]
 
 # xkbcommon is loaded at run time, so it is not found by itself. Required by library name:

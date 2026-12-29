@@ -740,16 +740,16 @@ const MAX_CACHE_ENTRIES: usize = 64 << 20;
 /// Serialized size of one [`Entry`].
 const ENTRY_BYTES: usize = 36;
 
-/// `%LOCALAPPDATA%\Anything` on Windows, `~/Library/Caches/Anything` on macOS, elsewhere
-/// `$XDG_CACHE_HOME/anything`, by default `~/.cache/anything`, rather than the shared temporary
+/// `%LOCALAPPDATA%\Something` on Windows, `~/Library/Caches/Something` on macOS, elsewhere
+/// `$XDG_CACHE_HOME/something`, by default `~/.cache/something`, rather than the shared temporary
 /// folder other users can write to.
 pub fn data_dir() -> PathBuf {
     #[cfg(windows)]
-    let (base, name) = (std::env::var_os("LOCALAPPDATA").map(PathBuf::from), "Anything");
+    let (base, name) = (std::env::var_os("LOCALAPPDATA").map(PathBuf::from), "Something");
     #[cfg(target_os = "macos")]
     let (base, name) = (
         std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library").join("Caches")),
-        "Anything",
+        "Something",
     );
     #[cfg(not(any(windows, target_os = "macos")))]
     let (base, name) = (
@@ -757,7 +757,7 @@ pub fn data_dir() -> PathBuf {
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache"))),
-        "anything",
+        "something",
     );
     base.unwrap_or_else(std::env::temp_dir).join(name)
 }
@@ -795,7 +795,7 @@ fn ensure_own_dir_in(dir: &Path, base: &Path) -> io::Result<()> {
 /// one is a `NotFound` error.
 fn check_own_dir_in(dir: &Path, base: &Path, create: bool) -> io::Result<()> {
     let chain: Vec<&Path> = std::iter::once(dir).chain(dir.ancestors().skip(1).take_while(|d| d.starts_with(base))).collect();
-    // The folders above the checked ones (such as `%LOCALAPPDATA%`) are not Anything's.
+    // The folders above the checked ones (such as `%LOCALAPPDATA%`) are not Something's.
     if create && let Some(above) = chain.last().and_then(|d| d.parent()) {
         fs::create_dir_all(above)?;
     }
@@ -814,7 +814,7 @@ fn check_own_dir_in(dir: &Path, base: &Path, create: bool) -> io::Result<()> {
         };
         if is_reparse_point(&meta) {
             return Err(io::Error::other(format!(
-                "{} is a link or junction; Anything does not write through it",
+                "{} is a link or junction; Something does not write through it",
                 d.display()
             )));
         }
@@ -825,7 +825,7 @@ fn check_own_dir_in(dir: &Path, base: &Path, create: bool) -> io::Result<()> {
     Ok(())
 }
 
-/// Creates one of Anything's folders. On Linux and macOS only this user may enter it: it holds
+/// Creates one of Something's folders. On Linux and macOS only this user may enter it: it holds
 /// copies of edited files and the names of every file. (On Windows it inherits the access of
 /// `%LOCALAPPDATA%`, which is private already.)
 fn create_private_dir(dir: &Path) -> io::Result<()> {
@@ -848,7 +848,7 @@ pub fn restrict_data_dir() -> io::Result<()> {
 }
 
 /// Takes the access of other users to `dir` away. A missing folder is fine, and so is a link:
-/// Anything does not use one ([`ensure_own_dir`]).
+/// Something does not use one ([`ensure_own_dir`]).
 #[cfg(unix)]
 fn restrict_dir(dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -1187,7 +1187,7 @@ fn remove_stale_staging(dir: &Path, stem: &str) {
     }
 }
 
-/// Build time (seconds since 1970) recorded in the cache at `path`, if it is an Anything cache.
+/// Build time (seconds since 1970) recorded in the cache at `path`, if it is a Something cache.
 /// A stamp further ahead of the clock than [`CLOCK_SKEW_SECS`] is not a newer snapshot (clock
 /// skew or corruption), so it is reported as absent and cannot block the save (FC-11).
 /// Only a cache of the same volume counts: one left by another volume that had this letter is
@@ -1547,7 +1547,7 @@ pub mod tests {
     #[test]
     fn cache_round_trip() {
         let v = sample();
-        let path = std::env::temp_dir().join(format!("anything-test-{}.idx", std::process::id()));
+        let path = std::env::temp_dir().join(format!("something-test-{}.idx", std::process::id()));
         v.save(&path).unwrap();
         let loaded = VolumeIndex::load(&path, 'C').unwrap();
         let _ = fs::remove_file(&path);
@@ -1568,7 +1568,7 @@ pub mod tests {
         // Tests run in parallel, so every call gets its own file.
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("anything-test-bytes-{}-{n}.idx", std::process::id()));
+        let path = std::env::temp_dir().join(format!("something-test-bytes-{}-{n}.idx", std::process::id()));
         v.save(&path).unwrap();
         let bytes = fs::read(&path).unwrap();
         let _ = fs::remove_file(&path);
@@ -1577,7 +1577,7 @@ pub mod tests {
 
     /// Loads `bytes` as a cache of drive `letter` and returns the error it must produce.
     fn load_error(label: &str, bytes: &[u8], letter: char) -> io::Error {
-        let path = std::env::temp_dir().join(format!("anything-test-{label}-{}.idx", std::process::id()));
+        let path = std::env::temp_dir().join(format!("something-test-{label}-{}.idx", std::process::id()));
         fs::write(&path, bytes).unwrap();
         let result = VolumeIndex::load(&path, letter);
         let _ = fs::remove_file(&path);
@@ -1619,7 +1619,7 @@ pub mod tests {
         let dir = cache_dir("junction-base");
         let target = dir.join("target");
         fs::create_dir_all(&target).unwrap();
-        let base = dir.join("Anything");
+        let base = dir.join("Something");
         junction(&base, &target);
 
         let err = ensure_own_dir_in(&base.join("index"), &base).unwrap_err();
@@ -1638,7 +1638,7 @@ pub mod tests {
         let target = dir.join("target");
         fs::create_dir_all(target.join("index")).unwrap();
         fs::write(target.join("index").join("keep.txt"), b"x").unwrap();
-        let base = dir.join("Anything");
+        let base = dir.join("Something");
         junction(&base, &target);
 
         let err = remove_own_dir_in(&base.join("index"), &base).unwrap_err();
@@ -1652,7 +1652,7 @@ pub mod tests {
     #[test]
     fn cache_deletion_removes_own_folder() {
         let dir = cache_dir("own-remove");
-        let base = dir.join("Anything");
+        let base = dir.join("Something");
         fs::create_dir_all(base.join("index")).unwrap();
         fs::write(base.join("index").join("C.idx"), b"x").unwrap();
         remove_own_dir_in(&base.join("index"), &base).unwrap();
@@ -1663,7 +1663,7 @@ pub mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// 0.1.0 left the data folder open to every user; a link's target is not Anything's to change.
+    /// 0.1.0 left the data folder open to every user; a link's target is not Something's to change.
     #[cfg(unix)]
     #[test]
     fn an_open_data_folder_is_made_private() {
@@ -1688,7 +1688,7 @@ pub mod tests {
     #[test]
     fn missing_data_folders_are_created() {
         let dir = cache_dir("data-folders");
-        let base = dir.join("Anything");
+        let base = dir.join("Something");
         ensure_own_dir_in(&base.join("index"), &base).unwrap();
         assert!(base.join("index").is_dir());
         ensure_own_dir_in(&base.join("index"), &base).unwrap();
@@ -1799,7 +1799,7 @@ pub mod tests {
     /// and must not block saving the new one's, which is newer only in that volume.
     #[test]
     fn caches_of_another_volume_do_not_count_as_newer() {
-        let path = std::env::temp_dir().join(format!("anything-test-volume-id-{}.idx", std::process::id()));
+        let path = std::env::temp_dir().join(format!("something-test-volume-id-{}.idx", std::process::id()));
         let mut old = sample();
         old.volume_id = 1;
         old.built_at = SystemTime::now();
@@ -1854,7 +1854,7 @@ pub mod tests {
         assert_eq!(v.entry(0).size, 7, "folder sizes reach the root");
         assert_eq!(v.by_path, (1..=file).collect::<Vec<_>>());
 
-        let path = std::env::temp_dir().join(format!("anything-test-deep-{}.idx", std::process::id()));
+        let path = std::env::temp_dir().join(format!("something-test-deep-{}.idx", std::process::id()));
         v.save(&path).unwrap();
         let loaded = VolumeIndex::load(&path, 'C');
         let _ = fs::remove_file(&path);
@@ -1889,7 +1889,7 @@ pub mod tests {
     }
 
     fn cache_dir(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("anything-test-{label}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("something-test-{label}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
