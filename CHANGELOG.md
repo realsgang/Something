@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
 ### 추가
 
 - 결과 목록에서 여러 개를 선택합니다. `Shift`+화살표나 `Shift`+클릭으로 이어서, `Ctrl`+클릭으로 하나씩 선택합니다.
@@ -942,7 +944,8 @@
   saved to the cache) and lock the real helper out. Anything now checks that the connected
   process is the helper it started, disconnects anyone else and keeps waiting for the helper.
 
-[Unreleased]: https://github.com/realsgang/Something/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/realsgang/Something/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/realsgang/Something/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/realsgang/Something/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/realsgang/Something/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/PierrunoYT/Anything/compare/v0.1.0...v0.2.0
