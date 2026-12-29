@@ -777,6 +777,28 @@ impl SomethingApp {
         }
     }
 
+    /// Closes the window for Esc and its hotkey, as its close button does. Typing replaces the
+    /// query once the window is back.
+    fn close_by_key(&mut self, ctx: &egui::Context) {
+        select_all_text(ctx, egui::Id::unique(SEARCH_BOX_ID), &self.query);
+        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+        self.focus_search = true;
+    }
+
+    /// The main window's hotkey. A window behind others comes to the front: closing it there would
+    /// look as if nothing had happened.
+    fn toggle_main(&mut self, ctx: &egui::Context) {
+        let in_front = ctx.input(|i| {
+            let window = i.viewport();
+            window.focused == Some(true) && window.visible() != Some(false) && window.minimized != Some(true)
+        });
+        if in_front {
+            self.close_by_key(ctx);
+        } else {
+            self.show_main(ctx);
+        }
+    }
+
     fn handle_close_request(&mut self, ctx: &egui::Context) {
         if !ctx.input(|i| i.viewport().close_requested()) || self.allow_close {
             return;
@@ -827,6 +849,7 @@ impl SomethingApp {
             };
             match event {
                 hotkey::Event::ShowMain => self.show_main(ctx),
+                hotkey::Event::ToggleMain => self.toggle_main(ctx),
                 hotkey::Event::Quit => self.quit(ctx),
                 hotkey::Event::HotkeyRegistered(opens, result) => {
                     if let Err(e) = &result {
@@ -1426,9 +1449,7 @@ impl SomethingApp {
                 self.show_help = false;
                 self.show_settings = false;
             } else if !esc_repeats {
-                // As its close button does. Typing replaces the query once the window is back.
-                select_all_text(ctx, egui::Id::unique(SEARCH_BOX_ID), &self.query);
-                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
+                self.close_by_key(ctx);
             }
             self.focus_search = true;
         }
@@ -2286,7 +2307,7 @@ impl SomethingApp {
                                         .hint_text(tr("e.g. Ctrl+Alt+Space", "예: Ctrl+Alt+Space"))
                                         .desired_width(140.0),
                                 )
-                                .on_hover_text(tr("Opens this window from anywhere. Leave it empty for none.", "어디서나 이 창을 엽니다. 쓰지 않으려면 비워 두세요."));
+                                .on_hover_text(tr("Opens this window from anywhere, and closes it when it is in front. Leave it empty for none.", "어디서나 이 창을 열고, 창이 맨 앞에 있으면 닫습니다. 쓰지 않으려면 비워 두세요."));
                             main_hotkey_lost_focus = resp.lost_focus();
                             ui.end_row();
                         });
@@ -3126,6 +3147,28 @@ mod tests {
         }
         search(&mut app);
         assert!(app.answered.sort.folders_last);
+    }
+
+    #[test]
+    fn the_main_hotkey_closes_only_a_window_in_front() {
+        let mut app = app_showing(&["a1.txt"], "a");
+        let ctx = egui::Context::default();
+        let mut commands = |focused, minimized| {
+            let mut input = egui::RawInput::default();
+            let window = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            (window.focused, window.minimized) = (Some(focused), Some(minimized));
+            let mut output = ctx.run_ui(input, |_| app.toggle_main(&ctx));
+            output.textures_delta.clear();
+            output.viewport_output[&egui::ViewportId::ROOT].commands.clone()
+        };
+        let in_front = commands(true, false);
+        assert!(in_front.contains(&egui::ViewportCommand::Close), "{in_front:?}");
+        assert!(!in_front.contains(&egui::ViewportCommand::Focus), "{in_front:?}");
+        for (focused, minimized) in [(false, false), (false, true), (true, true)] {
+            let commands = commands(focused, minimized);
+            assert!(commands.contains(&egui::ViewportCommand::Focus), "{commands:?}");
+            assert!(!commands.contains(&egui::ViewportCommand::Close), "{commands:?}");
+        }
     }
 
     #[test]

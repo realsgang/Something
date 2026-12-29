@@ -301,7 +301,7 @@ them to the external editor, since those would act on a different item.
   re-indexes on every start.
 - **Delete cached indexes** — removes the cache files; drives are rebuilt on the next re-index.
 - **Quick search** — the hotkeys and the notification area icon. *Quick search hotkey* opens the bar;
-  *Main window hotkey* opens this window, and is off while empty. Write a hotkey as modifiers and a
+  *Main window hotkey* opens this window, or closes it when it is in front, and is off while empty. Write a hotkey as modifiers and a
   key, like `Alt+Space` or `Ctrl+Shift+K`; the key is a letter, digit, `F1`–`F24`, `Space`, `Tab`,
   `Enter`, `Insert`, `Delete`, `Home`, `End`, `PageUp`, `PageDown` or `` ` ``. Only function keys
   work without Ctrl, Alt or Win; Shift alone does not count, since the hotkey would take capital

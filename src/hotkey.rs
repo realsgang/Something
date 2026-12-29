@@ -178,6 +178,8 @@ pub type Hotkeys = [Option<Hotkey>; 2];
 /// What the background thread asks of the app.
 pub enum Event {
     ShowMain,
+    /// The main window's hotkey: closes the window if the user is in it, and shows it otherwise.
+    ToggleMain,
     Quit,
     /// The result of registering a hotkey: `Err` holds the reason it does not work.
     HotkeyRegistered(Opens, Result<(), String>),
@@ -589,7 +591,7 @@ mod platform {
             WM_HOTKEY => with_state(|state| match Opens::ALL.into_iter().find(|opens| opens.id() as WPARAM == wparam) {
                 Some(Opens::Bar) => state.toggle_bar(),
                 // The app takes the foreground, which Windows allows the process that got a hotkey.
-                Some(Opens::Main) => state.send(Event::ShowMain),
+                Some(Opens::Main) => state.send(Event::ToggleMain),
                 None => {}
             }),
             // With icon version 4, the low word of `lparam` is the event.
@@ -989,7 +991,7 @@ mod platform {
             // SAFETY: the window belongs to this thread.
             unsafe {
                 window_proc(hwnd, WM_HOTKEY, Opens::Main.id() as WPARAM, 0);
-                assert!(matches!(received.try_recv(), Ok(Event::ShowMain)));
+                assert!(matches!(received.try_recv(), Ok(Event::ToggleMain)));
                 DestroyWindow(hwnd);
             }
             STATE.set(None);

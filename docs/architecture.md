@@ -371,8 +371,8 @@ repaint is requested. So everything that has to continue then (closing, the inde
 the background thread) lives in `logic`, and these two parts work without the window:
 
 - **Background thread** (`hotkey.rs`) — owns a hidden top-level window with the `RegisterHotKey`
-  hotkeys and the tray icon, and runs its message loop. The main window's hotkey does what a click
-  on the icon does. On the bar's hotkey it places the bar and queues
+  hotkeys and the tray icon, and runs its message loop. The main window's hotkey shows that window as
+  a click on the icon does, or closes it when it is in front. On the bar's hotkey it places the bar and queues
   showing it, so the bar appears without waiting for the throttled repaint of a hidden main window.
   The bar then takes the foreground from its own thread once it is visible: the process that
   receives a hotkey may do that, but a window that is not shown yet cannot take keystrokes. The

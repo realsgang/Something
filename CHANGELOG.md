@@ -13,7 +13,8 @@ All notable changes to this project are documented here. The format follows
 - Google's suggestions in the quick search bar, below the results, while Google is the search engine.
   What is typed is sent to Google for them, except paths and search operators; Settings can turn
   them off.
-- A hotkey that opens the main window from anywhere (Windows; Settings, none by default).
+- A hotkey that opens the main window from anywhere (Windows; Settings, none by default). Pressed
+  while that window is in front, it closes it, as `Esc` does.
 - File icons (Windows): results, the quick search bar and folder previews show the icons Explorer
   shows. Settings can choose simple one-colour icons by kind of file instead (document, picture,
   video, music, archive, program), with yellow folders; Linux and macOS always show those.
