@@ -1,6 +1,7 @@
 //! Shell integration: open, reveal, properties, external editor and elevation.
 
 use crate::i18n::tr;
+#[cfg(windows)]
 use crate::trf;
 use std::io;
 use std::path::Path;
@@ -614,6 +615,7 @@ mod tests {
     #[test]
     #[ignore = "opens the browser"]
     fn a_web_address_opens_in_the_browser() {
+        #[cfg(windows)]
         let _com = ComApartment::enter();
         open_url("https://www.google.com/search?q=%ED%85%8C%EC%8A%A4%ED%8A%B8").unwrap();
     }

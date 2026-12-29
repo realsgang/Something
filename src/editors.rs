@@ -6,6 +6,7 @@
 
 #[cfg(windows)]
 use crate::actions::wide;
+#[cfg(any(windows, target_os = "macos", test))]
 use std::path::Path;
 
 /// An installed editor and the command line that starts it.
