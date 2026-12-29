@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
 ### Added
 
 - Web search from the quick search bar: `Alt+Enter` opens the browser and searches for the text.
@@ -36,7 +38,6 @@ All notable changes to this project are documented here. The format follows
   installed next to Anything. Settings and indexes of Anything are not taken over. The
   environment variable `ANYTHING_EDITOR` is now `SOMETHING_EDITOR`. Entries for 0.2.0 and earlier
   describe Anything.
-
 - Settings are on three tabs: General, Index and Quick search.
 - `Esc` closes the main window, as its close button does: with quick search on, Something keeps
   running in the notification area. It used to clear the search box. An open dialog, menu or text
@@ -910,6 +911,7 @@ All notable changes to this project are documented here. The format follows
   saved to the cache) and lock the real helper out. Anything now checks that the connected
   process is the helper it started, disconnects anyone else and keeps waiting for the helper.
 
-[Unreleased]: https://github.com/PierrunoYT/Anything/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/realsgang/Something/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/realsgang/Something/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/PierrunoYT/Anything/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/PierrunoYT/Anything/releases/tag/v0.1.0
