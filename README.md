@@ -13,7 +13,7 @@
 <p align="center">
   <a href="#다운로드">다운로드</a> ·
   <a href="#주요-기능">주요 기능</a> ·
-  <a href="docs/user-guide.md">사용 설명서(영어)</a> ·
+  <a href="docs/user-guide.md">사용 설명서</a> ·
   <a href="#개발">개발</a>
 </p>
 
@@ -134,7 +134,7 @@ cargo build --release
 
 ## 문서
 
-- [사용 설명서](docs/user-guide.md)(영어): 창, 검색 문법, 편집, 단축키, 설정
+- [사용 설명서](docs/user-guide.md): 창, 검색 문법, 편집, 단축키, 설정
 - [구조](docs/architecture.md)(영어): 색인 구조, MFT 읽기, 검색 엔진
 - [변경 기록](CHANGELOG.md)(영어)
 - [진행 기록](progress.md)

@@ -1,316 +1,339 @@
-# User guide
+# 사용 설명서
 
-Something indexes every file and folder on your fixed drives and finds them as you type,
-like [Everything](https://www.voidtools.com/). Start `Something.exe`. Its one command-line option, `--background`, starts it in the
-notification area without opening the window (Something starts its own NTFS helper with an
-internal one). When it is already running in the notification area, starting the
-same `Something.exe` again shows its window; a copy elsewhere on disk starts on its own. With quick
-search off, a second start opens another window after about 3 seconds.
+Something은 고정 드라이브의 모든 파일과 폴더를 인덱싱해 두고, [Everything](https://www.voidtools.com/)처럼
+입력하는 대로 찾아 줍니다. `Something.exe`를 실행하면 시작합니다. 명령줄 옵션은 `--background` 하나이며,
+창을 열지 않고 알림 영역에서 시작합니다(NTFS 도우미를 시작할 때는 Something이 내부용 옵션을 따로 씁니다).
+이미 알림 영역에서 실행 중일 때 같은 `Something.exe`를 다시 실행하면 그 창이 나타납니다. 디스크의 다른
+곳에 있는 사본은 따로 실행됩니다. 빠른 검색을 꺼 두었다면, 다시 실행했을 때 약 3초 뒤에 창이 하나 더
+열립니다.
 
-## On Linux
+## Linux에서
 
-Something also runs on Linux (`./Something`). There are no drive letters: the one volume is the
-file system root `/`, shown as `/` in the status bar and in Settings. It is always indexed with a
-folder scan, which also enters the file systems mounted below `/` but not `/proc`, `/sys`, `/dev`
-and `/run`; symbolic links are listed but not followed. The status bar's hover text counts those
-folders and folder links as not entered. A folder mounted a second time (a bind mount) is entered
-once. Paths use `/` (`etc/host` is a path term),
-and `\` and `:` are ordinary characters of names. The cache is kept in
-`$XDG_CACHE_HOME/something/index`, by default `~/.cache/something/index`. Open, Show in folder and
-the default external editor use `xdg-open`; set `SOMETHING_EDITOR` (or the setting) to use another
-editor. Fast NTFS indexing, the quick search bar, the notification area icon and Properties exist
-on Windows only and are not shown.
+Something은 Linux에서도 실행됩니다(`./Something`). 드라이브 문자가 없으므로 볼륨은 파일 시스템 루트 `/`
+하나이고, 상태 표시줄과 설정에도 `/`로 나옵니다. 인덱스는 항상 폴더를 검사해서 만듭니다. `/` 아래에
+마운트된 파일 시스템에도 들어가지만 `/proc`, `/sys`, `/dev`, `/run`에는 들어가지 않습니다. 심볼릭 링크는
+목록에 넣되 따라가지 않습니다. 이런 폴더와 폴더 링크는 상태 표시줄의 설명(마우스를 올리면 나옴)에
+들어가지 않은 것으로 셉니다. 두 번 마운트된 폴더(bind mount)에는 한 번만 들어갑니다.
 
-## On macOS
+경로에는 `/`를 쓰며(`etc/host`는 경로 검색어입니다), `\`와 `:`는 이름에 쓰는 보통 글자입니다. 저장된
+인덱스는 `$XDG_CACHE_HOME/something/index`에 있고, 기본값은 `~/.cache/something/index`입니다. 열기, 폴더에서
+보기, 기본 외부 편집기는 `xdg-open`을 씁니다. 다른 편집기를 쓰려면 `SOMETHING_EDITOR` 환경 변수나 설정에서
+정하세요. 빠른 NTFS 인덱싱, 빠른 검색창, 알림 영역 아이콘, 속성은 Windows에만 있어서 표시되지 않습니다.
 
-Something runs on macOS too, much as on Linux: the one volume is `/`, indexed with a folder scan,
-and paths use `/`. The scan does not enter `/System/Volumes` (the data volume there already
-appears at `/`, as `/Users`, `/Applications` and so on, so it would list every file twice) or
-`/dev`. The cache is kept in `~/Library/Caches/Something/index`. **Open** uses the default
-application, **Show in folder** selects the item in the Finder, and the default external editor is
-the default text editor (`open -t`) unless `SOMETHING_EDITOR` (or the setting) names another.
-Folders that macOS privacy protection guards (such as Mail or Messages data) are only indexed when
-Something has Full Disk Access; otherwise they count as items that could not be read. Fast NTFS
-indexing, the quick search bar, the notification area icon and Properties are not shown. `Cmd+Q`
-and **Quit** in the Dock's menu quit, asking first about unsaved edits. Unsaved edits also hold up
-logging out and shutting down: answer the question, then log out again.
+## macOS에서
 
-## Window
+macOS에서도 Linux와 거의 같습니다. 볼륨은 `/` 하나이고 폴더를 검사해서 인덱싱하며, 경로에는 `/`를
+씁니다. `/System/Volumes`와 `/dev`에는 들어가지 않습니다. `/System/Volumes`의 데이터 볼륨은 이미 `/Users`,
+`/Applications`처럼 `/` 아래에 나타나므로, 들어가면 모든 파일이 두 번씩 나오게 됩니다. 저장된 인덱스는
+`~/Library/Caches/Something/index`에 있습니다.
 
-- **Search box** — results update on every keystroke. The toggles on the right are
-  **Aa** (match case), **\\** (match the full path instead of the name) and **.\*** (treat the whole
-  query as a regular expression). **🗀** ignores folder sizes when sorting by size: folders then come
-  after all files. The same options are in the **Search** menu.
-- **Results** — Name, Path (containing folder), Size and Date Modified. Click anywhere in a column header
-  to sort; click it again to reverse. Folder sizes are the total size of everything inside them.
-  Hidden and system items (on Linux and macOS, names that start with a dot) are shown dimmed.
-- **Preview pane** (F2) — shows the selected item: text files with an editor, images, a hex dump
-  for binary files, or a folder's contents. Drag its left edge to resize it.
-- **Status bar** — number of results, search time, and one indicator per drive:
-  `…` waiting, `45%` reading the MFT, `1,234,567` entries found by a folder scan so far,
-  `✔` ready, `⟳` refreshing in the background, `✖` failed (hover for details). The hover text
-  also says how many items a folder scan could not read, how many linked folders (junctions,
-  symbolic links, drives mounted into a folder) it listed without entering, whether changes on
-  the drive are being followed (Windows, see [Live updates](#live-updates)), and whether the
-  index could not be cached. The contents of a drive mounted into a folder are only indexed when
-  it also has a drive letter.
+**열기**는 기본 응용 프로그램을 쓰고, **폴더에서 보기**는 Finder에서 항목을 선택합니다. 기본 외부 편집기는
+기본 텍스트 편집기(`open -t`)이며, `SOMETHING_EDITOR`나 설정에서 다른 것을 정할 수 있습니다. macOS의
+개인정보 보호가 지키는 폴더(Mail, 메시지 데이터 등)는 Something에 전체 디스크 접근 권한이 있어야
+인덱싱되고, 권한이 없으면 읽지 못한 항목으로 셉니다. 빠른 NTFS 인덱싱, 빠른 검색창, 알림 영역 아이콘, 속성은
+표시되지 않습니다.
 
-## Quick search bar
+`Cmd+Q`나 Dock 메뉴의 **종료**로 끝내며, 저장하지 않은 편집이 있으면 먼저 물어봅니다. 저장하지 않은 편집이
+있으면 로그아웃과 시스템 종료도 멈춥니다. 질문에 답한 뒤 다시 로그아웃하세요.
 
-Press **Alt+Space** anywhere in Windows to open a small search box in the middle of the screen you
-are working on. It takes the same search syntax as the main window, and shows the best eight
-results: names that match what you typed most closely come first, and programs and shortcuts before
-other files. It always searches with the default options (not the **Search** menu's), and
-`Shift+Enter` switches the main window to those options too, so it shows the same results. That
-lasts until Something restarts: your own options are still the ones remembered, unless you change
-an option yourself in the meantime.
+## 창
 
-| Key | Action |
+- **검색창** — 글자를 입력할 때마다 결과가 바뀝니다. 오른쪽의 버튼은 **Aa** (대/소문자 구분), **\\** (이름
+  대신 전체 경로에서 찾기), **.\*** (검색어 전체를 정규식으로 사용)입니다. **🗀** 버튼은 크기로 정렬할 때 폴더
+  크기를 무시해서 폴더를 모든 파일 뒤에 놓습니다. 같은 옵션이 **검색** 메뉴에도 있습니다.
+- **결과** — 이름, 경로(들어 있는 폴더), 크기, 수정한 날짜를 보여줍니다. 열 제목 칸의 아무 곳이나 누르면
+  정렬되고, 다시 누르면 순서가 뒤집힙니다. 폴더 크기는 안에 든 모든 것의 크기를 더한 값입니다. 숨김 항목과
+  시스템 항목(Linux와 macOS에서는 이름이 점으로 시작하는 항목)은 흐리게 나옵니다.
+- **미리 보기 창** (F2) — 선택한 항목을 보여줍니다. 텍스트 파일은 편집기로, 이미지는 그림으로, 바이너리
+  파일은 16진수로, 폴더는 안에 든 목록으로 나옵니다. 왼쪽 가장자리를 끌어 크기를 바꿉니다.
+- **상태 표시줄** — 결과 개수, 검색에 걸린 시간, 드라이브별 상태를 보여줍니다. `…`는 대기 중, `45%`는 MFT를
+  읽는 중, `1,234,567`은 폴더 검사로 지금까지 찾은 항목 수, `✔`는 준비됨, `⟳`는 백그라운드에서 새로 고치는
+  중, `✖`는 실패입니다(마우스를 올리면 자세한 내용이 나옵니다). 이 설명에서는 다음 내용도 볼 수 있습니다.
+  - 폴더 검사가 읽지 못한 항목 수
+  - 목록에는 넣었지만 들어가지 않은 연결된 폴더(정션, 심볼릭 링크, 폴더에 마운트된 드라이브)의 수
+  - 드라이브의 변경을 따라가고 있는지(Windows, [실시간 반영](#실시간-반영) 참고)
+  - 인덱스를 저장하지 못했는지
+
+  폴더에 마운트된 드라이브의 내용은 그 드라이브에 드라이브 문자도 있을 때만 인덱싱됩니다.
+
+## 빠른 검색창
+
+Windows 어디서나 **Alt+Space**를 누르면, 지금 작업 중인 화면의 가운데에 작은 검색창이 열립니다. 검색 문법은
+메인 창과 같고, 가장 알맞은 결과 여덟 개를 보여줍니다. 입력한 말과 이름이 가까운 것이 먼저 나오고,
+프로그램과 바로 가기가 다른 파일보다 앞에 나옵니다.
+
+빠른 검색창은 **검색** 메뉴의 옵션과 관계없이 항상 기본 옵션으로 찾습니다. `Shift+Enter`를 누르면 메인 창도
+같은 결과가 나오도록 기본 옵션으로 바뀝니다. 이 상태는 Something을 다시 시작할 때까지만 이어집니다. 그
+사이에 직접 옵션을 바꾸지 않는 한, 원래 쓰던 옵션이 그대로 저장되어 있습니다.
+
+| 키 | 동작 |
 | --- | --- |
-| `↑` `↓` | Move the selection |
-| `Enter` / click | Open with the default application |
-| `Ctrl+Enter` | Show in folder |
-| `Shift+Enter` | Show all results in the main window |
-| `Alt+Enter` | Search the web for the text, in the default browser |
-| `Ctrl+Shift+C` | Copy the full path |
-| `Esc`, the hotkey, or clicking elsewhere | Close the bar |
+| `↑` `↓` | 선택 이동 |
+| `Enter` / 클릭 | 기본 프로그램으로 열기 |
+| `Ctrl+Enter` | 폴더에서 보기 |
+| `Shift+Enter` | 메인 창에서 모든 결과 보기 |
+| `Alt+Enter` | 입력한 말을 기본 브라우저에서 웹 검색 |
+| `Ctrl+Shift+C` | 전체 경로 복사 |
+| `Esc`, 단축키, 다른 곳 클릭 | 검색창 닫기 |
 
-While Google is the search engine (the default), up to four of its suggestions for what you type are
-shown below the results: select one with the arrow keys and press `Enter`, or click it, to search
-for it. For this, what you type is sent to Google when you pause. Text with a path or a search
-operator in it (any of `: * ? \ / | ! "`) is not sent, and neither is text over 100 characters.
-Without an internet connection there are just no suggestions. Turn them off in Settings → Quick
-search; then, and with other search engines, what you type goes to the search engine only when you
-press `Alt+Enter`.
+### 구글 예상 검색어
 
-Opening or showing a result in Explorer closes the bar at once. If Windows then fails to open it,
-the main window's status bar says why.
+검색 엔진이 구글(기본값)이면, 입력한 말에 대한 구글의 예상 검색어를 결과 아래에 최대 네 개 보여줍니다.
+방향키로 골라 `Enter`를 누르거나 클릭하면 그 말로 검색합니다.
 
-The rows on screen can still belong to the previous keystroke while a search runs. `Enter`, a
-click, `Ctrl+Enter` and `Ctrl+Shift+C` do nothing until the results for what you typed have
-arrived, so they never act on an older result; try again once the footer shows the results. When
-files change on a drive meanwhile, the results update by themselves: the selection stays on its
-item, and the keys keep working. When the query is invalid, the old rows are cleared and the
-footer shows the error.
+**이를 위해 입력을 잠깐 멈출 때마다 입력한 말이 구글로 전송됩니다.** 경로나 검색 연산자가 든 말(`: * ? \ / | ! "`
+중 하나라도 있는 경우)과 100자가 넘는 말은 보내지 않습니다. 인터넷에 연결되어 있지 않으면 예상 검색어만
+나오지 않습니다.
 
-While quick search is on, Something keeps running in the notification area: closing the window only
-hides it, and the indexes stay in memory. Click the icon or start Something again to bring the
-window back, and right-click the icon or use **File → Exit** to quit. The first time you close the
-window, Something says this once and offers to exit instead.
-The hotkey works once Something runs; to have it from sign-in on, turn on **Start with Windows** in
-**Settings**.
+예상 검색어는 **설정 → 빠른 검색**에서 끌 수 있습니다. 끄거나 다른 검색 엔진을 쓰면, 입력한 말은
+`Alt+Enter`를 누를 때만 검색 엔진으로 갑니다.
 
-Change the hotkey or turn all this off in **Settings**. If another program already uses the hotkey,
-Settings says so.
+### 알아 둘 점
 
-## Indexing
+- 결과를 열거나 탐색기에서 보면 검색창이 바로 닫힙니다. 그 뒤에 Windows가 여는 데 실패하면 메인 창의 상태
+  표시줄에 이유가 나옵니다.
+- 검색하는 동안에는 화면에 이전 글자의 결과가 남아 있을 수 있습니다. 지금 입력한 말의 결과가 나올 때까지
+  `Enter`, 클릭, `Ctrl+Enter`, `Ctrl+Shift+C`는 동작하지 않으므로 이전 결과가 잘못 열리는 일은 없습니다.
+  아래 줄에 결과가 나오면 다시 누르세요.
+- 그사이 드라이브의 파일이 바뀌면 결과가 저절로 갱신됩니다. 선택은 같은 항목에 머물고 키도 계속 동작합니다.
+- 검색어가 잘못되었으면 이전 결과를 지우고 아래 줄에 오류를 보여줍니다.
 
-On start, each drive's index is loaded from the cache in `%LOCALAPPDATA%\Something\index`,
-so the window is searchable in about a second. A drive is then re-indexed in the background when
-its cache is older than the configured age (default 60 minutes); **File → Re-index all drives**
-(F5) forces it. Results stay searchable while re-indexing runs. F5 also looks for drives again:
-a drive attached since Something started is added, and one that is gone, or whose letter another
-disk has now, is removed from the results. A cache is only used for the disk it was built from,
-not for another disk that now has the same letter.
+빠른 검색이 켜져 있는 동안 Something은 알림 영역에서 계속 실행됩니다. 창을 닫아도 숨겨질 뿐이고 인덱스는
+메모리에 남습니다. 창을 다시 보려면 아이콘을 클릭하거나 Something을 다시 실행하세요. 완전히 끝내려면
+아이콘을 오른쪽 클릭하거나 **파일 → 종료**를 누르세요. 창을 처음 닫을 때 이 내용을 한 번 알려주고, 대신
+종료할지 묻습니다.
 
-| Mode | When | Speed |
+단축키는 Something이 실행 중일 때 동작합니다. Windows에 로그인하자마자 쓰려면 **설정**에서 **Windows 시작 시
+자동 실행**을 켜세요. 단축키를 바꾸거나 빠른 검색을 끄는 것도 **설정**에서 합니다. 다른 프로그램이 이미 쓰는
+단축키라면 설정에 표시됩니다.
+
+## 인덱싱
+
+시작할 때 `%LOCALAPPDATA%\Something\index`에 저장된 인덱스를 드라이브별로 불러오므로 1초쯤이면 검색할 수
+있습니다. 저장된 인덱스가 정해 둔 시간(기본 60분)보다 오래되었으면 그 드라이브를 백그라운드에서 다시
+인덱싱합니다. **파일 → 모든 드라이브 다시 인덱싱** (F5)을 누르면 바로 다시 만듭니다. 그동안에도 계속 검색할 수
+있습니다.
+
+F5는 드라이브도 다시 찾습니다. Something을 시작한 뒤 연결한 드라이브는 추가하고, 없어졌거나 같은 문자를 다른
+디스크가 쓰게 된 드라이브는 결과에서 뺍니다. 저장된 인덱스는 그것을 만든 디스크에만 쓰며, 드라이브 문자만
+같은 다른 디스크에는 쓰지 않습니다.
+
+| 방식 | 쓰는 경우 | 속도 |
 | --- | --- | --- |
-| **NTFS MFT** | Fast NTFS indexing is on (or Something runs as administrator), NTFS drive | Reads the master file table directly: seconds per drive |
-| **Folder scan** | Otherwise (or if the MFT read fails) | Parallel directory walk: ~20 s for 4 million files on an SSD, longer on hard disks |
+| **NTFS MFT** | 빠른 NTFS 인덱싱이 켜져 있거나 Something을 관리자 권한으로 실행했고, NTFS 드라이브일 때 | 마스터 파일 테이블을 직접 읽음: 드라이브마다 몇 초 |
+| **폴더 검사** | 그 밖의 경우, 또는 MFT를 읽지 못했을 때 | 폴더를 병렬로 훑음: SSD에서 파일 400만 개에 약 20초, 하드 디스크는 더 오래 |
 
-Click **⚡ Fast NTFS indexing** in the status bar (or **File → Fast NTFS indexing**) to turn it
-on. Windows asks once for administrator rights, for a small helper that only reads the master
-file tables and hands the results to Something. Something itself keeps running without
-administrator rights, so opening files, editing and the external editor never run elevated. The
-helper ends when Something closes. A folder scan cannot see into folders your account cannot open; the MFT read sees
-everything on the volume. A heavily fragmented master file table is read in full too; if its
-layout cannot be read consistently, Something uses the folder scan instead of a partial index.
+상태 표시줄의 **⚡ 빠른 NTFS 인덱싱**(또는 **파일** 메뉴의 같은 항목)을 누르면 켜집니다. Windows가 관리자 권한을
+한 번 묻는데, 마스터 파일 테이블만 읽어서 Something에 넘겨주는 작은 도우미를 위한 것입니다. Something
+자체는 관리자 권한 없이 계속 실행되므로 파일 열기, 편집, 외부 편집기는 관리자 권한으로 실행되지 않습니다.
+도우미는 Something을 끝내면 함께 끝납니다.
 
-Use Fast NTFS indexing only when Something is installed for all users, the installer's default. The
-helper is `Something.exe` itself, started with administrator rights. In `Program Files` only an
-administrator can change that file; in an install only for you (or a copy you built or put in a
-folder of your own), any program you run could replace it and would get administrator rights the
-next time you confirm the prompt. An update keeps the kind of install you have, so to switch,
-uninstall Something and install it again for all users; your settings and indexes are kept.
+폴더 검사는 내 계정으로 열 수 없는 폴더의 안을 볼 수 없지만, MFT를 읽으면 볼륨의 모든 것이 보입니다. 심하게
+조각난 마스터 파일 테이블도 끝까지 읽습니다. 구조를 일관되게 읽을 수 없으면, 일부만 든 인덱스를 만드는 대신
+폴더를 검사합니다.
 
-### Live updates
+**빠른 NTFS 인덱싱은 모든 사용자용으로 설치했을 때만 쓰세요** (설치 프로그램의 기본값입니다). 도우미는 관리자
+권한으로 실행한 `Something.exe` 자신입니다. `Program Files`에 있는 파일은 관리자만 바꿀 수 있습니다. 하지만
+현재 사용자용으로 설치했거나 직접 빌드해서 내 폴더에 둔 파일은 내가 실행하는 어떤 프로그램이든 바꿔치기할
+수 있고, 그러면 다음에 권한 확인 창을 승인할 때 그 프로그램이 관리자 권한을 얻게 됩니다. 업데이트해도 설치
+방식은 그대로입니다. 바꾸려면 Something을 제거하고 모든 사용자용으로 다시 설치하세요. 설정과 인덱스는
+남습니다.
 
-On Windows, while Something runs, it follows the changes on every indexed drive, whichever mode
-built the index: files and folders that are created, deleted, renamed, moved or modified show up
-in the results without a re-index, and the open search updates by itself. A folder that is copied
-or unpacked in is read in full. This needs no administrator rights. Changes are applied at most
-once a second, usually a second or two after they happen. When a drive changes all the time,
-Something waits longer between updates, up to 30 seconds, so that keeping up never takes more than
-a small share of the processor. While the window is hidden or minimized, the open search is run
-again only when it is shown. The drive's hover text says when the index was last updated this way.
+### 실시간 반영
 
-- Changes made while Something was closed appear on the next re-index (the cache age setting
-  above, or F5). The updated index is written to the cache from time to time (ten minutes after
-  a change on drives with up to a few hundred thousand files, up to six hours on the biggest), so
-  changes Something followed survive a restart.
-- When so much changes at once that Windows drops some notifications, Something re-indexes the
-  drive in the background, at most every five minutes, and keeps trying until a re-index
-  succeeds.
-- If a drive cannot be watched (it was unplugged, locked or dismounted), its hover text says why.
-  Something tries again, at first after 30 seconds, and re-indexes the drive once it can watch it
-  again. When another disk has taken the drive letter meanwhile, the old disk's files leave the
-  results at once and the new disk is indexed as a new drive.
+Windows에서는 Something이 실행되는 동안, 어떤 방식으로 인덱싱했든 모든 드라이브의 변경을 따라갑니다.
+만들거나 지우거나 이름을 바꾸거나 옮기거나 수정한 파일과 폴더가 다시 인덱싱하지 않아도 결과에 나타나고,
+열려 있는 검색도 저절로 갱신됩니다. 복사하거나 압축을 풀어 넣은 폴더는 전체를 읽습니다. 관리자 권한은 필요
+없습니다.
 
-On Linux and macOS the index does not follow changes live: files created or deleted after the
-last index appear on the next re-index.
+변경은 많아야 1초에 한 번, 보통 일어난 지 1~2초 뒤에 반영합니다. 드라이브가 쉬지 않고 바뀌면 프로세서를 많이
+쓰지 않도록 간격을 최대 30초까지 늘립니다. 창이 숨겨져 있거나 최소화되어 있으면, 열려 있던 검색은 창을 다시
+볼 때 갱신합니다. 이 방식으로 인덱스를 마지막으로 갱신한 때는 상태 표시줄의 드라이브에 마우스를 올리면
+나옵니다.
 
-## Search syntax
+- Something이 꺼져 있는 동안의 변경은 다음에 다시 인덱싱할 때(위의 시간 설정 또는 F5) 나타납니다. 갱신한
+  인덱스는 가끔 디스크에 저장하므로, 따라간 변경은 다시 시작해도 남습니다. 저장 간격은 파일이 수십만 개
+  이하인 드라이브에서는 변경 후 10분, 가장 큰 드라이브에서는 최대 6시간입니다.
+- 한꺼번에 너무 많이 바뀌어 Windows가 알림을 일부 놓치면 드라이브를 백그라운드에서 다시 인덱싱합니다. 많아야
+  5분에 한 번이며, 성공할 때까지 계속 시도합니다.
+- 드라이브의 변경을 지켜볼 수 없으면(분리, 잠김, 마운트 해제) 마우스를 올렸을 때 이유가 나옵니다. 처음에는
+  30초 뒤에 다시 시도하고, 다시 지켜볼 수 있게 되면 드라이브를 다시 인덱싱합니다. 그사이 다른 디스크가 같은
+  문자를 쓰게 되었으면 이전 디스크의 파일은 바로 결과에서 빠지고, 새 디스크를 새 드라이브로 인덱싱합니다.
 
-Terms separated by spaces must all match. Matching is case-insensitive unless **Match case** is on.
+Linux와 macOS에서는 변경을 실시간으로 따라가지 않습니다. 마지막 인덱싱 뒤에 만들거나 지운 파일은 다음에 다시
+인덱싱할 때 나타납니다.
 
-| Query | Finds |
+## 검색 문법
+
+띄어 쓴 검색어는 모두 맞아야 합니다. **대/소문자 구분**을 켜지 않으면 대소문자를 가리지 않습니다.
+
+| 검색어 | 찾는 것 |
 | --- | --- |
-| `foo bar` | names containing `foo` and `bar` |
-| `"foo bar"` | names containing the exact text `foo bar` |
-| `ㅂㅎㄱ`, `보허` | Korean initial consonants, or a syllable still being typed: both find `보험금` |
-| `!foo` | names not containing `foo` |
-| `foo\|bar` | names containing `foo` or `bar` |
-| `*.rs`, `a?c` | wildcards, matched against the whole name: `*` is any text, `?` is one character |
-| `src\main`, `c:/users/` | a term with `\` or `/` matches the full path |
-| `ext:pdf;docx` | files with these extensions |
-| `file:` / `folder:` | only files / only folders; `folder:src` = folders containing `src`, `!folder:src` = everything else |
-| `size:>100mb` | file size; also `>=`, `<`, `<=`, `size:1mb..10mb`, `size:empty` |
-| `dm:today` | modified today; also `yesterday`, `30min`, `24h`, `7d`, `2w`, `1y` |
-| `dm:2026-01-31` | modified that day; also `dm:>2026-01-01`, `dm:<2026-01-01`, `dm:2026-01-01..2026-02-01` |
-| `regex:^IMG_\d+\.jpg$` | regular expression on the name |
-| `path:foo` | match this term against the full path |
+| `foo bar` | `foo`와 `bar`가 모두 들어 있는 이름 |
+| `"foo bar"` | `foo bar`가 그대로 들어 있는 이름 |
+| `ㅂㅎㄱ`, `보허` | 초성, 또는 아직 입력 중인 글자. 둘 다 `보험금`을 찾음 |
+| `!foo` | `foo`가 들어 있지 않은 이름 |
+| `foo\|bar` | `foo`나 `bar`가 들어 있는 이름 |
+| `*.rs`, `a?c` | 와일드카드. 이름 전체와 비교하며 `*`는 아무 글자나 여러 개, `?`는 한 글자 |
+| `src\main`, `c:/users/` | `\`나 `/`가 있으면 전체 경로와 비교 |
+| `ext:pdf;docx` | 이 확장자를 가진 파일 |
+| `file:` / `folder:` | 파일만 / 폴더만. `folder:src`는 `src`가 들어 있는 폴더, `!folder:src`는 그 밖의 모든 것 |
+| `size:>100mb` | 파일 크기. `>=`, `<`, `<=`, `size:1mb..10mb`, `size:empty`(빈 파일)도 가능 |
+| `dm:today` | 오늘 수정함. `yesterday`(어제), `30min`, `24h`, `7d`, `2w`, `1y`도 가능 |
+| `dm:2026-01-31` | 그날 수정함. `dm:>2026-01-01`, `dm:<2026-01-01`, `dm:2026-01-01..2026-02-01`도 가능 |
+| `regex:^IMG_\d+\.jpg$` | 이름에 정규식 적용 |
+| `path:foo` | 이 단어를 전체 경로와 비교 |
 
-Prefixes combine with everything else: `report ext:pdf dm:7d !draft`. They also apply to a
-quoted phrase written right after them: `!"old copy"` excludes names containing `old copy`, and
-`folder:"my docs"` finds folders containing `my docs`. Inside the quotes everything is literal
-text, so `"!draft"` searches for `!draft`; `|`, `*` and `?` outside them keep their meaning, as in
-`"old copy"|"new copy"` or `*"my report"*.pdf`. In the values of `ext:`, `size:`, `dm:` and
-`regex:`, quotes only keep spaces: `regex:"^my .*\.pdf$"`.
+앞에 붙이는 말은 다른 것과 함께 쓸 수 있습니다: `보고서 ext:pdf dm:7d !초안`. 바로 뒤에 붙여 쓴 따옴표 구절에도
+적용됩니다. `!"old copy"`는 `old copy`가 든 이름을 빼고, `folder:"my docs"`는 `my docs`가 든 폴더를 찾습니다.
 
-Accented letters match however the name stores them: a file from a Mac may hold `ü` as `u` and a
-separate `¨`, and typing `ü` finds it. Regular expressions see the name exactly as it is stored.
+따옴표 안은 모두 글자 그대로 봅니다. 그래서 `"!draft"`는 `!draft`를 찾습니다. 따옴표 밖의 `|`, `*`, `?`는 원래
+뜻대로 동작합니다. 예: `"old copy"|"new copy"`, `*"my report"*.pdf`. `ext:`, `size:`, `dm:`, `regex:`의 값에서
+따옴표는 띄어쓰기를 묶는 역할만 합니다: `regex:"^my .*\.pdf$"`.
 
-Korean names are found while you type them. A consonant on its own stands for any syllable that
-starts with it, and the last syllable of a term may be unfinished, so `ㅂ`, `보`, `보허` and `보험ㄱ`
-all find `보험금`. In the quick search bar, names that contain exactly what you typed come first.
-Quoted text (`"보허"`), excluded text (`!보허`), wildcards and regular expressions match Hangul only
-as it is written.
+악센트가 있는 글자는 이름에 어떻게 저장되어 있든 찾습니다. Mac에서 온 파일은 `ü`를 `u`와 별도의 `¨`로
+저장하기도 하는데, `ü`를 입력하면 이것도 찾습니다. 정규식은 저장된 이름을 그대로 봅니다.
 
-## Reading and editing files
+### 한글 검색
 
-Select a file to preview it. Text files show their first 512 KB. Images (PNG, JPEG, GIF, BMP,
-ICO, WebP) up to 64 MB and 16,384 pixels per side are shown scaled to fit, and photos the way up
-the camera recorded (EXIF orientation); animations show their first frame.
+한글 이름은 입력하는 도중에도 찾습니다. 자음 하나는 그 자음으로 시작하는 모든 글자를 뜻하고, 검색어의 마지막
+글자는 다 쓰지 않아도 됩니다. 그래서 `ㅂ`, `보`, `보허`, `보험ㄱ` 모두 `보험금`을 찾습니다. 빠른 검색창에서는
+입력한 글자가 그대로 든 이름이 먼저 나옵니다.
 
-- **✏ Edit** (or F4) turns the preview into an editor for files up to 1 MB that are UTF-8 text;
-  open larger files in the external editor (Ctrl+E).
-  **Ctrl+S** saves. The file's byte-order mark and Windows (`CRLF`) line endings are kept. A file
-  that mixes `CRLF` and `LF` shows a notice while editing: saving uses its more common ending for
-  every line.
-  A file longer than the preview is first read in full in the background, and editing starts
-  when that is done. If it has grown past 1 MB by then, editing is refused. Saving runs in the
-  background, so the window stays responsive; while it runs, switching to another result or
-  closing waits for it. A file that grew while you were editing it is reported as changed on disk
-  without being read, and Overwrite still saves it, however large it has become.
-- If the file was changed, replaced or deleted on disk after you started editing, saving stops
-  and offers **Overwrite** or **Reload from disk**. The message says which of the three happened
-  and what Overwrite does: replace the other changes, write into the file that replaced yours,
-  or create a deleted file again. Overwrite applies only to the situation shown: if the file
-  changes identity again before you click it (another file replaces it, or one is created where
-  it was deleted), saving stops with a new message instead.
-- On Linux and macOS nothing stops another program from saving over the file while Something
-  writes it. If another editor replaces the file during a save, Something reports the file as
-  replaced instead of saved, and your text stays in the editor.
-- Saving writes into the existing file, so its permissions, attributes and hard links are kept.
-  A copy of the original is kept in `%LOCALAPPDATA%\Something\backup` until the write finishes;
-  if a save fails and the original cannot be restored, the error names that copy. Copies older
-  than 7 days are deleted when Something starts, so recover one before then. On Linux and macOS the
-  copies are in `backup` next to the `index` folder, and only your user can read them.
-- Saving fails with "being used by another process" while another program has the file open
-  for writing.
-- Switching to another result or closing the window with unsaved changes asks whether to save.
-  Signing out of Windows or shutting it down asks too: Windows then says that Something holds it
-  up. Cancel there, answer the question, and sign out or shut down again. Choosing to go ahead
-  anyway discards the changes.
-- **External editor** (Ctrl+E) opens the file in the editor set in **Settings** (default: the
-  `SOMETHING_EDITOR`, `VISUAL` or `EDITOR` environment variable, else Notepad). For VS Code use `code`.
-  When Something runs as administrator the editor would too, so the first launch of each editor
-  command in a session shows the command and its program and asks before running it. Confirming
-  runs exactly the program shown; if the command later resolves to a different program, Something
-  asks again.
-- Something refuses to save its cache or a backup copy, or to delete cached indexes, when its data
-  folder (`%LOCALAPPDATA%\Something`, `index` or `backup`) is a junction or symbolic link, so
-  those writes and deletions cannot be redirected to another folder; it does not create a missing
-  folder through one either.
+따옴표로 묶은 말(`"보허"`), 제외하는 말(`!보허`), 와일드카드, 정규식에서는 한글을 쓴 그대로만 찾습니다.
 
-## Actions
+## 파일 보기와 편집
 
-Right-click a result, use the preview pane buttons, or the keyboard:
+파일을 선택하면 미리 볼 수 있습니다. 텍스트 파일은 처음 512KB를 보여줍니다. 이미지(PNG, JPEG, GIF, BMP, ICO,
+WebP)는 64MB, 한 변 16,384픽셀까지 창에 맞게 줄여서 보여주고, 사진은 카메라가 기록한 방향(EXIF)으로 돌려
+보여줍니다. 움직이는 이미지는 첫 장면만 나옵니다.
 
-| Key | Action |
+### 편집과 저장
+
+- **✏ 편집** (또는 F4)을 누르면 미리 보기가 편집기로 바뀝니다. 1MB 이하의 UTF-8 텍스트 파일만 되며, 더 큰
+  파일은 외부 편집기(Ctrl+E)로 여세요.
+- **Ctrl+S**로 저장합니다. 파일의 바이트 순서 표시(BOM)와 Windows 줄바꿈(`CRLF`)은 그대로 유지합니다. `CRLF`와
+  `LF`가 섞인 파일은 편집할 때 알려주며, 저장하면 모든 줄이 더 많이 쓰인 쪽으로 통일됩니다.
+- 미리 보기보다 긴 파일은 먼저 백그라운드에서 전체를 읽은 뒤에 편집이 시작됩니다. 그사이 1MB를 넘었으면
+  편집할 수 없습니다.
+- 저장은 백그라운드에서 하므로 창이 멈추지 않습니다. 저장하는 동안 다른 결과로 옮기거나 창을 닫으면 저장이
+  끝날 때까지 기다립니다.
+- 저장은 원래 파일에 덮어쓰므로 권한, 특성, 하드 링크가 유지됩니다. 다 쓸 때까지 원본의 사본을
+  `%LOCALAPPDATA%\Something\backup`에 둡니다. 저장에 실패하고 원본도 되살리지 못하면 오류 메시지에 그 사본의
+  위치가 나옵니다. **7일이 지난 사본은 Something을 시작할 때 지워지니** 그 전에 복구하세요. Linux와 macOS에서는
+  사본이 `index` 폴더 옆의 `backup`에 있고 내 계정만 읽을 수 있습니다.
+- 다른 프로그램이 파일을 쓰기용으로 열어 두고 있으면 다른 프로세스가 사용 중이라는 오류가 나며 저장되지
+  않습니다.
+
+### 파일이 다른 곳에서 바뀌었을 때
+
+- 편집을 시작한 뒤 디스크의 파일이 바뀌거나 교체되거나 지워졌으면 저장을 멈추고 **덮어쓰기**와 **디스크에서 다시
+  불러오기** 중에서 고르게 합니다. 셋 중 무슨 일이 있었는지, 덮어쓰면 어떻게 되는지도 알려줍니다. 다른 변경을
+  덮어쓰거나, 교체된 파일에 쓰거나, 지워진 파일을 다시 만듭니다.
+- 덮어쓰기는 화면에 나온 상황에만 적용됩니다. 누르기 전에 파일이 또 다른 것으로 바뀌면(다른 파일로 교체되거나,
+  지워진 자리에 새로 생기면) 저장을 멈추고 새로 알려줍니다.
+- 편집하는 동안 커진 파일은 다시 읽지 않고 디스크에서 바뀌었다고 알려줍니다. 얼마나 커졌든 덮어쓰기로 저장할 수
+  있습니다.
+- Linux와 macOS에서는 Something이 쓰는 도중에 다른 프로그램이 같은 파일에 저장하는 것을 막을 수 없습니다.
+  저장하는 동안 다른 편집기가 파일을 교체하면, 저장되었다고 하지 않고 교체되었다고 알려주며 편집한 내용은
+  편집기에 남아 있습니다.
+
+### 저장하지 않은 변경
+
+저장하지 않은 채 다른 결과로 옮기거나 창을 닫으면 저장할지 묻습니다. Windows에서 로그아웃하거나 시스템을 종료할
+때도 묻습니다. 이때 Windows는 Something 때문에 멈췄다고 알려줍니다. 거기서 취소하고 질문에 답한 뒤 다시
+로그아웃하거나 종료하세요. 그냥 계속하면 변경 내용은 사라집니다.
+
+### 외부 편집기
+
+**외부 편집기로 열기** (Ctrl+E)는 **설정**에서 정한 편집기로 파일을 엽니다. 기본값은 `SOMETHING_EDITOR`,
+`VISUAL`, `EDITOR` 환경 변수이고, 모두 없으면 메모장입니다. VS Code를 쓰려면 `code`라고 적으세요.
+
+Something을 관리자 권한으로 실행하면 편집기도 관리자 권한으로 실행됩니다. 그래서 편집기 명령마다 실행한 뒤
+처음 쓸 때 명령과 프로그램을 보여주고 실행할지 묻습니다. 확인하면 화면에 나온 바로 그 프로그램만 실행하며,
+나중에 같은 명령이 다른 프로그램을 가리키게 되면 다시 묻습니다.
+
+### 데이터 폴더의 안전
+
+데이터 폴더(`%LOCALAPPDATA%\Something`과 그 안의 `index`, `backup`)가 정션이나 심볼릭 링크이면, Something은
+인덱스나 사본을 저장하지 않고 저장된 인덱스를 지우지도 않습니다. 쓰거나 지우는 일이 엉뚱한 폴더에서 일어나지
+않게 하기 위해서입니다. 이런 링크를 거쳐 없는 폴더를 새로 만들지도 않습니다.
+
+## 파일 작업
+
+결과를 오른쪽 클릭하거나, 미리 보기 창의 버튼 또는 키보드를 쓰세요.
+
+| 키 | 동작 |
 | --- | --- |
-| `↑` `↓` `PgUp` `PgDn`, `Ctrl+Home` `Ctrl+End` | Move the selection |
-| `Enter` / double-click | Open with the default application |
-| `Ctrl+Enter` | Show in folder |
-| `Alt+Enter` | Properties |
-| `F4` | Edit in the preview pane |
-| `Ctrl+S` | Save the file being edited |
-| `Ctrl+E` | Open in the external editor |
-| `Ctrl+Shift+C` | Copy the full path |
-| `Ctrl+F` | Focus the search box and select the query |
-| `Esc` | Close Settings or Help, otherwise the window, like its close button |
-| `Tab` | From the search box: move to the results. From the results: back to the search box, with the query selected |
-| `F1` | Search syntax and shortcuts |
-| `F2` | Toggle the preview pane (not while editing in it) |
-| `F5` | Re-index all drives |
+| `↑` `↓` `PgUp` `PgDn`, `Ctrl+Home` `Ctrl+End` | 선택 이동 |
+| `Enter` / 두 번 클릭 | 기본 프로그램으로 열기 |
+| `Ctrl+Enter` | 폴더에서 보기 |
+| `Alt+Enter` | 속성 |
+| `F4` | 미리 보기 창에서 편집 |
+| `Ctrl+S` | 편집 중인 파일 저장 |
+| `Ctrl+E` | 외부 편집기로 열기 |
+| `Ctrl+Shift+C` | 전체 경로 복사 |
+| `Ctrl+F` | 검색창으로 이동하고 검색어 선택 |
+| `Esc` | 설정이나 도움말 닫기. 열려 있지 않으면 닫기 버튼처럼 창 닫기 |
+| `Tab` | 검색창에서는 결과로, 결과에서는 검색창으로 이동(검색어가 선택됨) |
+| `F1` | 검색 문법과 단축키 |
+| `F2` | 미리 보기 창 켜기/끄기 (그 안에서 편집하는 동안은 제외) |
+| `F5` | 모든 드라이브 다시 인덱싱 |
 
-The selection keys, the `Enter` keys, `F4`, `Ctrl+E`, `Ctrl+Shift+C` and `Esc` act on the results
-while the search box or the preview text has focus. In the inline editor and the fields of
-**Settings** they act on the text instead (`Esc` leaves the field). While a menu is open they act
-on the menu (`Esc` closes it). `Tab` keeps its usual meaning there and in the preview text, moving
-to the next control.
+검색창이나 미리 보기 글에 커서가 있어도 선택 이동 키, `Enter`가 든 키, `F4`, `Ctrl+E`, `Ctrl+Shift+C`, `Esc`는
+결과에 적용됩니다. 편집기와 **설정**의 입력칸에서는 그 글에 적용되며, `Esc`는 입력칸에서 나갑니다. 메뉴가 열려
+있으면 메뉴에 적용되며, `Esc`는 메뉴를 닫습니다. 이런 곳과 미리 보기 글에서 `Tab`은 평소처럼 다음 항목으로
+이동합니다.
 
-Windows rewrites some names when a program opens them: a trailing dot or space is dropped, and
-`CON`, `NUL`, `CONIN$`, `COM1`, `COM¹` and similar are devices. Something previews and edits such
-items themselves. It refuses to open them, show them in Explorer, show their properties or pass
-them to the external editor, since those would act on a different item.
+Windows는 프로그램이 파일을 열 때 어떤 이름은 바꿔서 해석합니다. 이름 끝의 점이나 공백은 없애고, `CON`, `NUL`,
+`CONIN$`, `COM1`, `COM¹` 같은 이름은 장치로 봅니다. Something은 이런 항목을 직접 미리 보고 편집할 수 있습니다.
+하지만 열기, 탐색기에서 보기, 속성, 외부 편집기로 열기는 엉뚱한 항목에 적용될 수 있어서 하지 않습니다.
 
-## Settings
+## 설정
 
-**File → Settings…**, on the tabs **General**, **Index** and **Quick search** (Windows).
+**파일 → 설정…** 메뉴에서 엽니다. **일반**, **인덱스**, **빠른 검색**(Windows) 탭이 있습니다.
 
-- **Theme** — light, dark, or whichever the system uses.
-- **Icons** (Windows) — *Windows icons* are those Explorer shows: of the program that opens the file,
-  and programs' and shortcuts' own. *Simple icons* have one colour and tell documents, pictures,
-  videos, music, archives and programs apart; folders are yellow.
-- **Language** — Korean, English, or the language of the system. Rare technical errors are always
-  in English.
-- **Start with Windows** (Windows, off by default) — starts Something in the notification area when
-  you sign in, without opening its window; with quick search off, the window opens. It is an entry
-  for this copy of `Something.exe` among your own startup programs, so Task Manager's **Startup
-  apps** shows it and can turn it off too. After moving the program, turn it on again.
+### 일반
 
-- **External editor** — command line used by Ctrl+E; the file path is appended. While it is the
-  default, or empty, Something follows the environment variables named above. The program must
-  be an `.exe`, `.com`, `.bat` or `.cmd` on `PATH` or a full path (quote paths with spaces, e.g.
-  `"C:\Program Files\Editor\editor.exe" -n`). It runs directly, not through a shell. It is never
-  looked up in the current folder: relative paths are refused, and empty or relative `PATH`
-  entries are skipped.
-- **Drives** — untick a drive to stop indexing and searching it.
-- **Re-index on startup when older than** — cache age in minutes, up to 10,080 (one week); 0
-  re-indexes on every start.
-- **Delete cached indexes** — removes the cache files; drives are rebuilt on the next re-index.
-- **Quick search** — the hotkeys and the notification area icon. *Quick search hotkey* opens the bar;
-  *Main window hotkey* opens this window, or closes it when it is in front, and is off while empty. Write a hotkey as modifiers and a
-  key, like `Alt+Space` or `Ctrl+Shift+K`; the key is a letter, digit, `F1`–`F24`, `Space`, `Tab`,
-  `Enter`, `Insert`, `Delete`, `Home`, `End`, `PageUp`, `PageDown` or `` ` ``. Only function keys
-  work without Ctrl, Alt or Win; Shift alone does not count, since the hotkey would take capital
-  letters away from every other program. A new hotkey takes effect when you leave the field or
-  close Settings; if what you typed is not a hotkey, closing Settings goes back to the one in
-  effect. Turned off, closing the window exits Something.
-- **Web search** — where `Alt+Enter` in the quick search bar searches: Google, Naver, Daum, Bing,
-  YouTube, or one you add. To add one, search for something on its site, copy the address of the
-  results page and put `%s` where your search text is, e.g. `https://github.com/search?q=%s`.
-  *Show Google's suggestions while typing* is there while Google is chosen, and on by default.
+- **테마** — 밝게, 어둡게, 또는 시스템 설정을 따릅니다.
+- **아이콘** (Windows) — *실제 아이콘*은 탐색기에 나오는 아이콘입니다. 파일을 여는 프로그램의 아이콘, 그리고
+  프로그램과 바로 가기 자신의 아이콘을 보여줍니다. *단순 아이콘*은 한 가지 색이며 문서, 사진, 영상, 음악, 압축,
+  실행 파일을 구분합니다. 폴더는 노란색입니다.
+- **언어** — 한국어, 영어, 또는 시스템 언어. 드물게 나오는 기술적인 오류는 항상 영어로 나옵니다.
+- **Windows 시작 시 자동 실행** (Windows, 기본은 꺼짐) — 로그인할 때 창을 열지 않고 알림 영역에서 시작합니다.
+  빠른 검색이 꺼져 있으면 창이 열립니다. 지금 쓰는 `Something.exe`를 내 계정의 시작 프로그램에 넣는
+  방식이므로, 작업 관리자의 **시작프로그램**에도 나오고 거기서 끌 수도 있습니다. 프로그램을 다른 곳으로
+  옮겼으면 다시 켜세요.
+- **외부 편집기** — Ctrl+E로 실행할 명령입니다. 파일 경로가 끝에 붙습니다. 기본값이거나 비어 있으면 위에서
+  말한 환경 변수를 따릅니다. `PATH`에 있거나 전체 경로로 적은 `.exe`, `.com`, `.bat`, `.cmd` 파일이어야 합니다.
+  경로에 띄어쓰기가 있으면 따옴표로 묶으세요. 예: `"C:\Program Files\Editor\editor.exe" -n`. 셸을 거치지 않고
+  바로 실행합니다. 현재 폴더에서는 찾지 않습니다. 상대 경로는 쓸 수 없고, `PATH`의 빈 항목과 상대 경로 항목은
+  건너뜁니다.
 
-Settings, the window size, sort order and search options are remembered between sessions.
+### 인덱스
+
+- **드라이브** — 체크를 끄면 그 드라이브를 인덱싱하지도 검색하지도 않습니다.
+- **시작할 때 이보다 오래된 인덱스는 다시 만들기** — 저장된 인덱스를 쓸 시간을 분으로 적습니다. 최대
+  10,080분(일주일)이고, 0이면 시작할 때마다 다시 만듭니다.
+- **저장된 인덱스 삭제** — 저장된 파일을 지웁니다. 드라이브는 다음에 다시 인덱싱할 때 새로 만들어집니다.
+
+### 빠른 검색
+
+단축키와 알림 영역 아이콘을 정합니다. 빠른 검색을 끄면 창을 닫을 때 Something도 끝납니다.
+
+- **빠른 검색창 단축키** — 빠른 검색창을 엽니다.
+- **메인 창 단축키** — 메인 창을 엽니다. 메인 창이 맨 앞에 있으면 닫습니다. 비워 두면 쓰지 않습니다.
+
+단축키는 `Alt+Space`나 `Ctrl+Shift+K`처럼 보조 키와 키로 적습니다. 키는 영문자, 숫자, `F1`–`F24`, `Space`, `Tab`,
+`Enter`, `Insert`, `Delete`, `Home`, `End`, `PageUp`, `PageDown`, `` ` `` 중 하나입니다. Ctrl, Alt, Win 없이는
+F1–F24만 쓸 수 있습니다. Shift만으로는 안 되는데, 다른 모든 프로그램에서 대문자를 입력할 수 없게 되기
+때문입니다. 새 단축키는 입력칸에서 나가거나 설정을 닫을 때 적용됩니다. 단축키로 쓸 수 없는 것을 적고 설정을
+닫으면 쓰던 단축키로 돌아갑니다.
+
+**웹 검색**은 빠른 검색창에서 `Alt+Enter`를 누를 때 쓸 검색 엔진입니다. Google, 네이버, 다음, Bing, 유튜브 중에서
+고르거나 직접 추가할 수 있습니다. 추가하려면 원하는 사이트에서 아무 말이나 검색한 뒤, 결과 페이지의 주소를
+복사해서 검색어 자리를 `%s`로 바꾸세요. 예: `https://github.com/search?q=%s`
+
+**입력하는 동안 구글 예상 검색어 보기**는 구글을 골랐을 때만 나오며, 기본으로 켜져 있습니다.
+
+설정, 창 크기, 정렬 순서, 검색 옵션은 다음에 실행할 때도 유지됩니다.
