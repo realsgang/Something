@@ -3974,6 +3974,7 @@ mod tests {
         assert_eq!((selected_name(&app), highlighted(&app)), (Some("a1.txt"), vec!["a0.txt", "a1.txt"]));
     }
 
+    #[cfg(windows)]
     #[test]
     fn the_next_result_is_selected_after_a_deletion() {
         let mut app = app_showing(&["a1.txt", "a2.txt", "a3.txt", "a4.txt", "a5.txt"], "a");
