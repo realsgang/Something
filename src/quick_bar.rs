@@ -14,6 +14,7 @@ use crate::trf;
 use crate::index::{ATTR_HIDDEN, ATTR_SYSTEM, Index, VolumeIndex, fold_case};
 use crate::icons::Icons;
 use crate::search::{Hit, SearchOptions, Searcher, Sort};
+use crate::suggest::{Suggester, is_for_the_web};
 use crate::web_search::Engine;
 use crate::util::{group_digits, win32_alias};
 use crossbeam_channel::Sender;
@@ -35,6 +36,9 @@ const FOOTER_HEIGHT: f32 = 38.0;
 const FOOTER_TEXT: f32 = 13.0;
 /// How many results the bar shows.
 const MAX_ROWS: usize = 8;
+const SUGGESTION_HEIGHT: f32 = 36.0;
+/// How many suggestions the bar shows below the results, where the screen has room for them.
+const MAX_SUGGESTIONS: usize = 4;
 /// How many hits are ranked. Beyond this a query matches so much that ranking all of it would take
 /// longer than the next keystroke does to arrive, and it would not narrow things down anyway.
 const RANK_LIMIT: usize = 500_000;
@@ -46,9 +50,16 @@ pub fn viewport_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("quick-search-bar")
 }
 
-fn height(rows: usize, has_footer: bool) -> f32 {
-    let rows = if rows > 0 { 2.0 * ROWS_PADDING + rows as f32 * ROW_HEIGHT } else { 0.0 };
-    INPUT_HEIGHT + rows + if has_footer { FOOTER_HEIGHT } else { 0.0 }
+fn height(rows: usize, suggestions: usize, has_footer: bool) -> f32 {
+    let list = |n: usize, height: f32| if n > 0 { 2.0 * ROWS_PADDING + n as f32 * height } else { 0.0 };
+    INPUT_HEIGHT + list(rows, ROW_HEIGHT) + list(suggestions, SUGGESTION_HEIGHT) + if has_footer { FOOTER_HEIGHT } else { 0.0 }
+}
+
+/// How many suggestions fit below this many rows on a screen of this height. The bar starts a fifth
+/// down the screen, and the taskbar may take the end of it.
+fn room_for_suggestions(rows: usize, screen: f32) -> usize {
+    let left = screen * 0.8 - 48.0 - height(rows, 0, true) - 2.0 * ROWS_PADDING;
+    ((left / SUGGESTION_HEIGHT).max(0.0) as usize).min(MAX_SUGGESTIONS)
 }
 
 struct Palette {
@@ -254,6 +265,14 @@ pub struct QuickBar {
     icons: Arc<Icons>,
     /// Where Alt+Enter searches the web.
     engine: Engine,
+    /// Whether to show Google's suggestions, if that is the engine.
+    suggest: bool,
+    suggester: Suggester,
+    suggestions: Vec<String>,
+    /// The query the suggestions are for. They stay until those for the next query come.
+    suggested_for: String,
+    /// How many of them fit on the screen.
+    room: usize,
     index: Index,
     query: String,
     searcher: Searcher,
@@ -269,6 +288,7 @@ pub struct QuickBar {
     shown: Index,
     rows: Vec<Hit>,
     total: usize,
+    /// Among the rows and, after them, the suggestions.
     selected: usize,
     error: Option<String>,
     signals: Arc<BarSignals>,
@@ -292,6 +312,7 @@ impl QuickBar {
         ctx: egui::Context,
         icons: Arc<Icons>,
         engine: Engine,
+        suggest: bool,
         signals: Arc<BarSignals>,
         to_main: Sender<String>,
         shell_errors: std::sync::mpsc::Sender<String>,
@@ -301,6 +322,11 @@ impl QuickBar {
             ctx,
             icons,
             engine,
+            suggest,
+            suggester: Suggester::new(),
+            suggestions: Vec::new(),
+            suggested_for: String::new(),
+            room: MAX_SUGGESTIONS,
             index: Index::default(),
             query: String::new(),
             searcher: Searcher::with_ranker(
@@ -324,12 +350,54 @@ impl QuickBar {
             was_focused: false,
             to_main,
             shell_errors,
-            last_height: height(0, false),
+            last_height: height(0, 0, false),
         }
     }
 
-    pub fn set_engine(&mut self, engine: Engine) {
+    pub fn set_engine(&mut self, engine: Engine, suggest: bool) {
         self.engine = engine;
+        self.suggest = suggest;
+        self.forget_suggestions();
+    }
+
+    fn forget_suggestions(&mut self) {
+        self.suggester.cancel();
+        self.suggestions.clear();
+        self.suggested_for.clear();
+    }
+
+    /// Asks for suggestions for what is typed now.
+    fn ask_for_suggestions(&mut self) {
+        if self.suggest && self.engine.is_google() && is_for_the_web(&self.query) {
+            let ctx = self.ctx.clone();
+            self.suggester.ask(&self.query, move || ctx.request_repaint_of(viewport_id()));
+        } else {
+            self.forget_suggestions();
+        }
+    }
+
+    /// The suggestions there is room for.
+    fn shown_suggestions(&self) -> &[String] {
+        &self.suggestions[..self.suggestions.len().min(self.room)]
+    }
+
+    /// The selected suggestion, if it is not a row that is selected.
+    fn selected_suggestion(&self) -> Option<&String> {
+        self.shown_suggestions().get(self.selected.checked_sub(self.rows.len())?)
+    }
+
+    fn poll_suggestions(&mut self) {
+        while let Ok(new) = self.suggester.results.try_recv() {
+            // Those for an older query may come after the bar has closed.
+            if new.query != self.query || !self.suggest || !self.engine.is_google() {
+                continue;
+            }
+            let typed = new.query.trim();
+            self.suggestions = new.list;
+            // Alt+Enter searches for that.
+            self.suggestions.retain(|s| s != typed);
+            self.suggested_for = new.query;
+        }
     }
 
     /// A newer index snapshot. While the bar is closed it is only remembered for the next search.
@@ -360,6 +428,7 @@ impl QuickBar {
         self.take_foreground = None;
         self.query.clear();
         self.needs_search = false;
+        self.forget_suggestions();
         self.clear_results();
     }
 
@@ -386,7 +455,9 @@ impl QuickBar {
             self.error = res.error;
             // The same query on a newer index can put the selected item in another row: the
             // selection follows it. The results of a new query start at the top.
-            let keep = if self.answered == self.submitted { self.selected_path() } else { None };
+            let same_query = self.answered == self.submitted;
+            let keep = if same_query { self.selected_path() } else { None };
+            let suggestion = self.selected.checked_sub(self.rows.len()).filter(|_| same_query && self.selected_suggestion().is_some());
             self.answered.clone_from(&self.submitted);
             if self.error.is_none() {
                 self.rows = res.top;
@@ -394,6 +465,7 @@ impl QuickBar {
                 self.shown = res.index;
                 self.selected = keep
                     .and_then(|path| self.rows.iter().position(|hit| self.shown.volume(hit.vol).full_path(hit.idx) == path))
+                    .or(suggestion.map(|i| self.rows.len() + i))
                     .unwrap_or(0);
             } else {
                 // The rows belong to an older query; Enter must not open one of them while the
@@ -417,7 +489,16 @@ impl QuickBar {
     }
 
     fn activate(&mut self, action: Activate, ctx: &egui::Context) {
-        let Some(&hit) = self.rows.get(self.selected) else { return };
+        let Some(&hit) = self.rows.get(self.selected) else {
+            // As with the rows, those of an older query wait for the new ones.
+            if matches!(action, Activate::Open)
+                && self.suggested_for == self.query
+                && let Some(text) = self.selected_suggestion().cloned()
+            {
+                self.search_web(&text);
+            }
+            return;
+        };
         let full = self.shown.volume(hit.vol).full_path(hit.idx);
         let result = match action {
             Activate::CopyPath => {
@@ -437,6 +518,12 @@ impl QuickBar {
                 self.launch(move || if reveal { actions::reveal(&path) } else { actions::open(&path) })
             }
         };
+        self.close_unless_failed(result);
+    }
+
+    fn search_web(&mut self, text: &str) {
+        let address = self.engine.address(text);
+        let result = self.launch(move || actions::open_url(&address));
         self.close_unless_failed(result);
     }
 
@@ -486,8 +573,9 @@ impl QuickBar {
                 action = Some(Activate::Open);
             }
         });
-        if nav != 0 && !self.rows.is_empty() {
-            self.selected = (self.selected as isize + nav).rem_euclid(self.rows.len() as isize) as usize;
+        let count = self.rows.len() + self.shown_suggestions().len();
+        if nav != 0 && count > 0 {
+            self.selected = (self.selected as isize + nav).rem_euclid(count as isize) as usize;
         }
         if close {
             Some(Command::Close)
@@ -511,9 +599,8 @@ impl QuickBar {
             // Needs no results, so it does not wait for any.
             Command::WebSearch if self.query.trim().is_empty() => {}
             Command::WebSearch => {
-                let address = self.engine.address(&self.query);
-                let result = self.launch(move || actions::open_url(&address));
-                self.close_unless_failed(result);
+                let text = self.query.clone();
+                self.search_web(&text);
             }
             // The rows are those of an older query until the search for this one has answered.
             Command::Activate(_) if self.answered != self.query => {}
@@ -521,8 +608,9 @@ impl QuickBar {
         }
     }
 
-    fn row(&mut self, ui: &mut egui::Ui, i: usize, hit: Hit) -> bool {
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_HEIGHT), egui::Sense::click());
+    /// A row of the list: where it is, whether it was clicked, and the colours for its text.
+    fn list_item(&mut self, ui: &mut egui::Ui, i: usize, height: f32) -> (egui::Rect, bool, Color32, Color32) {
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
         // Only a moving pointer selects: the bar may open with the pointer resting over a row.
         if resp.hovered() && ui.input(|inp| inp.pointer.delta() != egui::Vec2::ZERO) {
             self.selected = i;
@@ -534,6 +622,20 @@ impl QuickBar {
         } else {
             (colors.text, colors.weak)
         };
+        (rect, resp.clicked(), strong, weak)
+    }
+
+    fn suggestion_row(&mut self, ui: &mut egui::Ui, i: usize, text: String) -> bool {
+        let (rect, clicked, strong, weak) = self.list_item(ui, i, SUGGESTION_HEIGHT);
+        let glass = egui::Rect::from_center_size(egui::pos2(rect.left() + 24.0, rect.center().y), egui::Vec2::splat(16.0));
+        paint_magnifier(ui.painter(), glass, weak);
+        let left = rect.left() + 50.0;
+        paint_line(ui.painter(), egui::pos2(left, rect.center().y), rect.right() - 10.0 - left, text, 15.0, strong);
+        clicked
+    }
+
+    fn row(&mut self, ui: &mut egui::Ui, i: usize, hit: Hit) -> bool {
+        let (rect, clicked, strong, weak) = self.list_item(ui, i, ROW_HEIGHT);
         let v = self.shown.volume(hit.vol);
         let painter = ui.painter().with_clip_rect(rect.shrink2(egui::vec2(8.0, 0.0)));
         let left = rect.left() + 10.0;
@@ -543,12 +645,9 @@ impl QuickBar {
         let text_left = left + 40.0;
         let width = rect.right() - 10.0 - text_left;
         for (text, size, color, y) in [(v.name(hit.idx).to_string(), 15.0, strong, 15.0), (v.parent_path(hit.idx).to_string(), 12.0, weak, 34.0)] {
-            let mut job = egui::text::LayoutJob::simple_singleline(text, FontId::proportional(size), color);
-            job.wrap = egui::text::TextWrapping::truncate_at_width(width);
-            let galley = painter.layout_job(job);
-            painter.galley(egui::pos2(text_left, rect.top() + y - galley.size().y / 2.0), galley, color);
+            paint_line(&painter, egui::pos2(text_left, rect.top() + y), width, text, size, color);
         }
-        resp.clicked()
+        clicked
     }
 
     /// Closes and opens the bar as asked since the last frame: by the window itself
@@ -595,6 +694,11 @@ impl QuickBar {
             _ => {}
         }
         self.poll();
+        self.poll_suggestions();
+        if let Some(screen) = ctx.input(|i| i.viewport().monitor_size) {
+            self.room = room_for_suggestions(self.rows.len(), screen.y);
+        }
+        self.selected = self.selected.min((self.rows.len() + self.shown_suggestions().len()).saturating_sub(1));
         let command = if self.is_open { self.read_keys(&ctx) } else { None };
 
         let mut clicked = None;
@@ -622,6 +726,7 @@ impl QuickBar {
             }
             if resp.changed() {
                 self.needs_search = true;
+                self.ask_for_suggestions();
                 ctx.request_repaint();
             }
 
@@ -630,15 +735,32 @@ impl QuickBar {
                 ui.painter().hline(card.shrink(1.0).x_range(), input.bottom(), egui::Stroke::new(1.0, colors.separator));
             }
             let rows = self.rows.clone();
+            let suggestions = self.shown_suggestions().to_vec();
+            let (count, mut top) = (rows.len(), input.bottom());
             if !rows.is_empty() {
                 let list = egui::Rect::from_min_size(
-                    input.left_bottom() + egui::Vec2::splat(ROWS_PADDING),
+                    egui::pos2(input.left(), top) + egui::Vec2::splat(ROWS_PADDING),
                     egui::vec2(WIDTH - 2.0 * ROWS_PADDING, rows.len() as f32 * ROW_HEIGHT),
                 );
+                top = list.bottom() + ROWS_PADDING;
                 ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
                     for (i, hit) in rows.into_iter().enumerate() {
                         if self.row(ui, i, hit) {
                             clicked = Some(i);
+                        }
+                    }
+                });
+            }
+            if !suggestions.is_empty() {
+                ui.painter().hline(card.shrink(1.0).x_range(), top, egui::Stroke::new(1.0, colors.separator));
+                let list = egui::Rect::from_min_size(
+                    egui::pos2(input.left(), top) + egui::Vec2::splat(ROWS_PADDING),
+                    egui::vec2(WIDTH - 2.0 * ROWS_PADDING, suggestions.len() as f32 * SUGGESTION_HEIGHT),
+                );
+                ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+                    for (i, text) in suggestions.into_iter().enumerate() {
+                        if self.suggestion_row(ui, count + i, text) {
+                            clicked = Some(count + i);
                         }
                     }
                 });
@@ -658,7 +780,7 @@ impl QuickBar {
             self.run(Command::Activate(Activate::Open), &ctx);
         }
 
-        let wanted = height(self.rows.len(), self.has_footer());
+        let wanted = height(self.rows.len(), self.shown_suggestions().len(), self.has_footer());
         if wanted != self.last_height {
             self.last_height = wanted;
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(WIDTH, wanted)));
@@ -686,7 +808,9 @@ impl QuickBar {
         };
         let web = trf!("{}", "{} 검색", self.engine.label());
         let mut keys = vec![("Alt+Enter", web.as_str())];
-        if !self.rows.is_empty() {
+        if self.selected_suggestion().is_some() {
+            keys.push(("Enter", tr("Search for this", "이 검색어로 검색")));
+        } else if !self.rows.is_empty() {
             keys.extend([
                 ("Shift+Enter", tr("All", "전체")),
                 ("Ctrl+Enter", tr("Folder", "폴더")),
@@ -711,6 +835,14 @@ impl QuickBar {
     }
 }
 
+/// One line of text, centred on the height of `left`, that ends in an ellipsis beyond `width`.
+fn paint_line(painter: &egui::Painter, left: egui::Pos2, width: f32, text: String, size: f32, color: Color32) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text, FontId::proportional(size), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    let galley = painter.layout_job(job);
+    painter.galley(egui::pos2(left.x, left.y - galley.size().y / 2.0), galley, color);
+}
+
 /// The part of the window that shows. On Windows, `winit` moves the content of an undecorated window
 /// down by a pixel, which cuts off its last row.
 fn visible_rect(ctx: &egui::Context) -> egui::Rect {
@@ -726,7 +858,7 @@ fn visible_rect(ctx: &egui::Context) -> egui::Rect {
 pub fn register(ctx: &egui::Context, bar: &Arc<Mutex<QuickBar>>) {
     let builder = egui::ViewportBuilder::default()
         .with_title(TITLE)
-        .with_inner_size([WIDTH, height(0, false)])
+        .with_inner_size([WIDTH, height(0, 0, false)])
         .with_decorations(false)
         .with_resizable(false)
         .with_always_on_top()
@@ -863,7 +995,7 @@ mod tests {
         let (index, hits) = index(&[("code.exe", 0), ("code.txt", 0)]);
         let (to_main, _) = crossbeam_channel::unbounded();
         let (errors, _) = std::sync::mpsc::channel();
-        let mut bar = QuickBar::new(egui::Context::default(), Icons::new(crate::icons::IconStyle::Simple, false), crate::web_search::Engines::load("", "").chosen().clone(), Arc::default(), to_main, errors);
+        let mut bar = QuickBar::new(egui::Context::default(), Icons::new(crate::icons::IconStyle::Simple, false), crate::web_search::Engines::load("", "").chosen().clone(), false, Arc::default(), to_main, errors);
         bar.index = index.clone();
         bar.shown = index;
         bar.total = hits.len();
@@ -976,6 +1108,37 @@ mod tests {
         bar.query = "  ".into();
         bar.run(Command::WebSearch, &ctx);
         assert!(bar.is_open);
+    }
+
+    /// Suggestions come after the rows, and stay selected while the rows are refreshed.
+    #[test]
+    fn suggestions_follow_the_rows() {
+        let ctx = egui::Context::default();
+        let mut bar = bar_showing_rows();
+        bar.suggestions = vec!["code editor".into(), "code review".into()];
+        bar.suggested_for = "cod".into();
+        assert_eq!(bar.selected_suggestion(), None);
+        bar.selected = 3;
+        assert_eq!(bar.selected_suggestion().unwrap(), "code review");
+        // Those of an older query are not searched for, and no file is opened instead.
+        bar.run(Command::Activate(Activate::Open), &ctx);
+        assert!(bar.is_open);
+
+        bar.set_index(index(&[("code.exe", 0)]).0);
+        finish_search(&mut bar);
+        assert_eq!((bar.rows.len(), bar.selected), (1, 2));
+        assert_eq!(bar.selected_suggestion().unwrap(), "code review");
+
+        bar.hide();
+        assert!(bar.suggestions.is_empty());
+    }
+
+    #[test]
+    fn suggestions_take_only_the_room_there_is() {
+        assert_eq!(room_for_suggestions(MAX_ROWS, 1080.0), MAX_SUGGESTIONS);
+        assert_eq!(room_for_suggestions(0, 720.0), MAX_SUGGESTIONS);
+        assert!(room_for_suggestions(MAX_ROWS, 720.0) < MAX_SUGGESTIONS);
+        assert_eq!(room_for_suggestions(MAX_ROWS, 480.0), 0);
     }
 
     /// Alt+F4 in the frame the hotkey reopens the bar: the bar ends up open, so the next press

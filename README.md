@@ -54,8 +54,9 @@ folder, so both can be installed side by side.
 - **Shell actions.** Open, show in folder, Properties, copy path, open in an external editor.
 - **Korean and English, light and dark.** Both follow the system, or are chosen in Settings.
 - **Quick search bar (Windows).** Press **Alt+Space** anywhere for a launcher-style search box that
-  ranks programs and close matches first, and searches the web with **Alt+Enter**. Something keeps running in the notification area when
-  its window is closed.
+  ranks programs and close matches first, and searches the web with **Alt+Enter**, with
+  Google's suggestions as you type (Settings can turn them off). Something keeps running in the
+  notification area when its window is closed.
 
 ## Platforms
 

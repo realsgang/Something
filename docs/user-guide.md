@@ -75,7 +75,13 @@ an option yourself in the meantime.
 | `Ctrl+Shift+C` | Copy the full path |
 | `Esc`, the hotkey, or clicking elsewhere | Close the bar |
 
-What you type goes to the search engine only when you press `Alt+Enter`.
+While Google is the search engine (the default), up to four of its suggestions for what you type are
+shown below the results: select one with the arrow keys and press `Enter`, or click it, to search
+for it. For this, what you type is sent to Google when you pause. Text with a path or a search
+operator in it (any of `: * ? \ / | ! "`) is not sent, and neither is text over 100 characters.
+Without an internet connection there are just no suggestions. Turn them off in Settings → Quick
+search; then, and with other search engines, what you type goes to the search engine only when you
+press `Alt+Enter`.
 
 Opening or showing a result in Explorer closes the bar at once. If Windows then fails to open it,
 the main window's status bar says why.
@@ -305,5 +311,6 @@ them to the external editor, since those would act on a different item.
 - **Web search** — where `Alt+Enter` in the quick search bar searches: Google, Naver, Daum, Bing,
   YouTube, or one you add. To add one, search for something on its site, copy the address of the
   results page and put `%s` where your search text is, e.g. `https://github.com/search?q=%s`.
+  *Show Google's suggestions while typing* is there while Google is chosen, and on by default.
 
 Settings, the window size, sort order and search options are remembered between sessions.

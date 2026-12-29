@@ -49,6 +49,7 @@ const KEY_THEME: &str = "theme";
 /// The search engines the user added, and the name of the one in use.
 const KEY_ENGINES: &str = "web_search_engines";
 const KEY_ENGINE: &str = "web_search_engine";
+const KEY_SUGGEST: &str = "web_search_suggestions";
 const KEY_ICONS: &str = "icons";
 const KEY_CLOSE_NOTICE_SHOWN: &str = "close_notice_shown";
 /// Upper end of the "re-index when older than" setting: one week.
@@ -371,6 +372,8 @@ pub struct SomethingApp {
     icons: Arc<Icons>,
     /// Where the bar searches the web.
     engines: Engines,
+    /// Whether the quick search bar shows Google's suggestions while Google is the engine.
+    suggest: bool,
     /// The engine being added in Settings: its name and address, and what is wrong with them.
     new_engine: (String, String),
     new_engine_error: Option<String>,
@@ -500,10 +503,12 @@ impl SomethingApp {
         let shell_errors = std::sync::mpsc::channel();
         let icons = Icons::new(IconStyle::from_key(&get(KEY_ICONS).unwrap_or_default()), indexer.elevated);
         let engines = Engines::load(&get(KEY_ENGINES).unwrap_or_default(), &get(KEY_ENGINE).unwrap_or_default());
+        let suggest = get(KEY_SUGGEST).is_none_or(|s| s != "0");
         let quick_bar = Arc::new(Mutex::new(QuickBar::new(
             cc.egui_ctx.clone(),
             Arc::clone(&icons),
             engines.chosen().clone(),
+            suggest,
             Arc::clone(&bar_signals),
             to_main,
             shell_errors.0.clone(),
@@ -552,6 +557,7 @@ impl SomethingApp {
             quick_bar,
             icons,
             engines,
+            suggest,
             new_engine: Default::default(),
             new_engine_error: None,
             bar_signals,
@@ -2075,6 +2081,7 @@ impl SomethingApp {
 
     fn web_search_settings(&mut self, ui: &mut egui::Ui) {
         let before = self.engines.chosen().clone();
+        let suggest_before = self.suggest;
         ui.strong(tr("Web search", "웹 검색"));
         ui.weak(tr("Alt+Enter in the quick search bar searches the web for the text.", "빠른 검색창에서 Alt+Enter를 누르면 입력한 말을 웹에서 검색합니다."));
         ui.horizontal(|ui| {
@@ -2091,6 +2098,12 @@ impl SomethingApp {
                 self.engines.choose(i);
             }
         });
+        if self.engines.chosen().is_google() {
+            ui.checkbox(&mut self.suggest, tr("Show Google's suggestions while typing", "입력하는 동안 구글 예상 검색어 보기")).on_hover_text(tr(
+                "Sends what you type in the quick search bar to Google, except paths and search operators",
+                "빠른 검색창에 입력한 말을 구글로 보냅니다. 경로와 검색 연산자는 보내지 않습니다",
+            ));
+        }
         let mut removed = None;
         for (i, engine) in self.engines.own() {
             ui.horizontal(|ui| {
@@ -2120,8 +2133,8 @@ impl SomethingApp {
         if let Some(err) = &self.new_engine_error {
             ui.colored_label(ui.visuals().error_fg_color, err);
         }
-        if *self.engines.chosen() != before {
-            self.quick_bar.lock().unwrap_or_else(|e| e.into_inner()).set_engine(self.engines.chosen().clone());
+        if *self.engines.chosen() != before || self.suggest != suggest_before {
+            self.quick_bar.lock().unwrap_or_else(|e| e.into_inner()).set_engine(self.engines.chosen().clone(), self.suggest);
         }
     }
 
@@ -2741,6 +2754,7 @@ impl eframe::App for SomethingApp {
         storage.set_string(KEY_HOTKEY, self.hotkey.to_string());
         storage.set_string(KEY_ENGINES, self.engines.own_to_save());
         storage.set_string(KEY_ENGINE, self.engines.chosen_to_save());
+        storage.set_string(KEY_SUGGEST, if self.suggest { "1" } else { "0" }.into());
         storage.set_string(KEY_MAIN_HOTKEY, self.main_hotkey.map(|h| h.to_string()).unwrap_or_default());
         storage.set_string(KEY_CLOSE_NOTICE_SHOWN, if self.close_notice_shown { "1" } else { "0" }.into());
     }

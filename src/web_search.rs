@@ -23,6 +23,11 @@ impl Engine {
         }
     }
 
+    /// Whether `suggest` can ask for suggestions of this engine. The user's own cannot take the name.
+    pub fn is_google(&self) -> bool {
+        self.name == "Google"
+    }
+
     /// The address that searches for `text`.
     pub fn address(&self, text: &str) -> String {
         self.url.replace(PLACE, &encode(text.trim()))
@@ -30,7 +35,7 @@ impl Engine {
 }
 
 /// Percent-encodes everything but the characters that mean nothing special in an address.
-fn encode(text: &str) -> String {
+pub fn encode(text: &str) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(text.len() * 3);
     for byte in text.bytes() {

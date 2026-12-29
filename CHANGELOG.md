@@ -10,6 +10,9 @@ All notable changes to this project are documented here. The format follows
 
 - Web search from the quick search bar: `Alt+Enter` opens the browser and searches for the text.
   Settings chooses between Google (the default), Naver, Daum, Bing and YouTube, and can add others.
+- Google's suggestions in the quick search bar, below the results, while Google is the search engine.
+  What is typed is sent to Google for them, except paths and search operators; Settings can turn
+  them off.
 - A hotkey that opens the main window from anywhere (Windows; Settings, none by default).
 - File icons (Windows): results, the quick search bar and folder previews show the icons Explorer
   shows. Settings can choose simple one-colour icons by kind of file instead (document, picture,

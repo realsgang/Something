@@ -21,6 +21,7 @@ mod util;
 mod walk;
 #[cfg(windows)]
 mod watch;
+mod suggest;
 mod web_search;
 
 use eframe::egui;
