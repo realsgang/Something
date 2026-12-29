@@ -1086,7 +1086,9 @@ mod tests {
     #[test]
     fn the_task_helper_only_talks_to_the_same_program() {
         use crate::helper_task::runs_this_program;
-        let name = task_pipe_name().unwrap();
+        // Not the name of the task's pipe, which a Something in use here may hold.
+        assert!(task_pipe_name().unwrap().starts_with(PIPE_PREFIX));
+        let name = pipe_name("f6");
         let server = win::create_server(&name).unwrap();
         assert!(open_client(&name, |_| false).is_err());
         let client = std::thread::spawn(move || open_client(&name, runs_this_program));
