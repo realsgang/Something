@@ -162,6 +162,13 @@ Folder sizes are the sum of all files below them, propagated up the parent chain
   The job collects them (a path already waiting is not queued twice, up to 16 MiB; more count as
   lost) and applies them at most once a second, waiting twenty times as long as the last batch
   took (up to 30 s), so a busy drive costs a few percent of a core at most.
+  - **Early batches.** While the window is visible (`Pace`), changes to the list itself (created,
+    deleted, renamed; not modified) are applied 50 ms after the first of them. A `Budget` keeps
+    this from costing more over time than the ordinary pace: every batch counts for twenty times
+    what it took (at least 250 ms if the window got a new index), and once that adds up to more
+    than 5 s ahead of the clock, changes wait their ordinary time. For a second after the user
+    deleted or renamed something in Something the budget is ignored. With 850,000 files a batch
+    takes 50-90 ms, and a change is in the index after about 0.1 s.
   - **Reconciling.** A change only names a path. `VolumeIndex::apply` compares the index with the
     disk at that path now, so late, repeated or reordered changes are harmless. An item that
     exists but is not in the index is added, a new folder with everything below it (listed like
@@ -204,7 +211,8 @@ Folder sizes are the sum of all files below them, propagated up the parent chain
     busy drive is not copied for every batch. A copy is published like a scanned index when the
     batch changed it, or when it is not the published copy and replayed batches: a change undone
     since reads the same to both, yet the published copy still shows it. The window searches it
-    again when it is visible, and the selection is restored by path. While the window is hidden
+    again when it is visible, but not before the running search has answered and four times its
+    duration (up to 5 s) has passed. The selection is restored by path. While the window is hidden
     or minimized, searches wait until it is shown. The replayed batches are kept for the copy
     furthest behind; a copy that missed more than 64 batches, or batches of more than 32 MiB, is
     let go.

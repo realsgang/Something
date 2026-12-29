@@ -62,8 +62,10 @@ pub trait Disk {
 /// One reported change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    /// Something at this path was deleted or modified.
+    /// Something at this path was modified, or only the path is known.
     Path(String),
+    /// Something at this path was deleted, or moved out to another folder.
+    Removed(String),
     /// Something new stands at this path: it was created, or moved in from another folder. A
     /// folder moved in is reported alone, without its contents.
     Added(String),
@@ -242,7 +244,7 @@ impl VolumeIndex {
         };
         for change in changes {
             match change {
-                Change::Path(path) => p.refresh(path, false)?,
+                Change::Path(path) | Change::Removed(path) => p.refresh(path, false)?,
                 Change::Added(path) => p.refresh(path, true)?,
                 Change::Renamed { from, to } => p.rename(from, to)?,
             }

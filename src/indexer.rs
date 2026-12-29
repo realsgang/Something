@@ -17,11 +17,23 @@ use std::collections::BTreeMap;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-#[cfg(windows)]
-use std::time::Instant;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
-/// Followed changes are applied in batches, at most this often…
+/// While the window is visible, what changes the list (items created, deleted or renamed) is
+/// applied this long after the first such change: enough to collect what belongs together.
+#[cfg(windows)]
+const QUICK_GATHER: Duration = Duration::from_millis(50);
+/// Applying early may run up this much waiting time before it stops (see [`Budget`]).
+#[cfg(windows)]
+const QUICK_BURST: Duration = Duration::from_secs(5);
+/// The least an update of the window counts for: on a small drive patching costs next to nothing,
+/// but the window searches again after each one.
+#[cfg(windows)]
+const MIN_UPDATE_COST: Duration = Duration::from_millis(250);
+/// For this long after the user deleted or renamed something here, the budget does not matter.
+#[cfg(windows)]
+const HURRY: Duration = Duration::from_secs(1);
+/// Other followed changes are applied in batches, at most this often…
 #[cfg(windows)]
 const MIN_APPLY_INTERVAL: Duration = Duration::from_secs(1);
 /// …and at least this often while changes keep coming. Between the two, the wait is twenty times
@@ -143,7 +155,33 @@ pub enum Update {
     Replaced(Drive),
 }
 
+/// What the window tells the jobs about how soon it wants to see changes.
+#[derive(Default)]
+pub struct Pace {
+    visible: AtomicBool,
+    /// When the user last deleted or renamed something here.
+    acted: Mutex<Option<Instant>>,
+}
+
+impl Pace {
+    pub fn set_visible(&self, visible: bool) {
+        self.visible.store(visible, Ordering::Relaxed);
+    }
+
+    /// The user just changed something on a drive and waits to see it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn hurry(&self) {
+        *self.acted.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
+
+    #[cfg(windows)]
+    fn hurried(&self) -> bool {
+        self.acted.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < HURRY)
+    }
+}
+
 pub struct Indexer {
+    pub pace: Arc<Pace>,
     pub status: Arc<Mutex<BTreeMap<char, VolumeStatus>>>,
     events: Receiver<IndexEvent>,
     tx: Sender<IndexEvent>,
@@ -162,6 +200,7 @@ impl Indexer {
     pub fn new(notify: impl Fn() + Send + Sync + 'static) -> Self {
         let (tx, rx) = unbounded();
         Indexer {
+            pace: Arc::default(),
             status: Arc::new(Mutex::new(BTreeMap::new())),
             events: rx,
             tx,
@@ -225,6 +264,7 @@ impl Indexer {
 
             let job = Job {
                 drive,
+                pace: Arc::clone(&self.pace),
                 status: Arc::clone(&self.status),
                 tx: self.tx.clone(),
                 cancel,
@@ -279,6 +319,8 @@ impl Indexer {
 
 struct Job {
     drive: Drive,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pace: Arc<Pace>,
     status: Arc<Mutex<BTreeMap<char, VolumeStatus>>>,
     tx: Sender<IndexEvent>,
     cancel: Arc<AtomicBool>,
@@ -441,6 +483,7 @@ impl Job {
         (self.notify)();
         Some(Job {
             drive,
+            pace: Arc::clone(&self.pace),
             status: Arc::clone(&self.status),
             tx: self.tx.clone(),
             cancel: Arc::clone(&self.cancel),
@@ -641,12 +684,13 @@ impl Job {
         let mut watch_retry = MIN_WATCH_RETRY;
         let mut next_watch = Instant::now() + watch_retry;
         let mut wait = MIN_APPLY_INTERVAL;
+        let mut budget = Budget::new(Instant::now());
         let mut unsaved: Option<Instant> = None;
 
         while !self.cancel.load(Ordering::Relaxed) {
             match &watcher {
                 Some(w) => {
-                    if let Some(batch) = w.recv(FOLLOW_TICK)
+                    if let Some(batch) = w.recv(pending.tick(wait, self.pace.visible.load(Ordering::Relaxed)))
                         && !pending.add(batch)
                     {
                         recovery.lost();
@@ -702,7 +746,8 @@ impl Job {
                 continue;
             }
 
-            if pending.due(wait, watcher.is_some())
+            let quick = self.pace.visible.load(Ordering::Relaxed) && budget.allows(Instant::now(), self.pace.hurried());
+            if pending.due(wait, quick, watcher.is_some())
                 && let Some(i) = copies.writable()
             {
                 let batch = pending.take();
@@ -723,6 +768,7 @@ impl Job {
                             recovery.lost();
                         }
                         wait = (wait * 2).clamp(MAX_APPLY_INTERVAL, MAX_MEMORY_RETRY);
+                        budget.stop(Instant::now() + wait);
                         continue;
                     }
                 };
@@ -738,7 +784,9 @@ impl Job {
                     // when nothing else changes.
                     pending.touch();
                 }
-                wait = (started.elapsed() * 20).clamp(MIN_APPLY_INTERVAL, MAX_APPLY_INTERVAL);
+                let took = started.elapsed();
+                wait = (took * 20).clamp(MIN_APPLY_INTERVAL, MAX_APPLY_INTERVAL);
+                budget.spend(took, patched.publish, Instant::now());
             }
 
             if unsaved.is_some_and(|t| t.elapsed() >= save_interval(copies.latest().len())) {
@@ -792,7 +840,7 @@ fn drain(w: &Watcher, done: &AtomicBool, pending: &mut Pending) -> bool {
 fn change_bytes(change: &Change) -> usize {
     std::mem::size_of::<Change>()
         + match change {
-            Change::Path(p) | Change::Added(p) => p.len(),
+            Change::Path(p) | Change::Removed(p) | Change::Added(p) => p.len(),
             Change::Renamed { from, to } => from.len() + to.len(),
         }
 }
@@ -801,6 +849,37 @@ fn change_bytes(change: &Change) -> usize {
 #[cfg(windows)]
 fn save_interval(entries: usize) -> Duration {
     SAVE_INTERVAL_PER_MILLION.mul_f64(entries as f64 / 1e6).clamp(MIN_SAVE_INTERVAL, MAX_SAVE_INTERVAL)
+}
+
+/// Lets changes be applied early while there are few, without costing more over time than the
+/// ordinary pace: each batch counts for twenty times what it took, and once more than
+/// [`QUICK_BURST`] of that is ahead of the clock, changes wait their ordinary time.
+#[cfg(windows)]
+struct Budget {
+    paid_until: Instant,
+    /// Nothing is applied early before this, whatever the user does.
+    stopped_until: Instant,
+}
+
+#[cfg(windows)]
+impl Budget {
+    fn new(now: Instant) -> Self {
+        Budget { paid_until: now, stopped_until: now }
+    }
+
+    fn allows(&self, now: Instant, hurried: bool) -> bool {
+        now >= self.stopped_until && (hurried || self.paid_until <= now + QUICK_BURST)
+    }
+
+    /// Counts a batch that `took` this long; `updated`: the window got a new index from it.
+    fn spend(&mut self, took: Duration, updated: bool, now: Instant) {
+        let least = if updated { MIN_UPDATE_COST } else { Duration::ZERO };
+        self.paid_until = self.paid_until.max(now) + (took * 20).clamp(least, MAX_APPLY_INTERVAL);
+    }
+
+    fn stop(&mut self, until: Instant) {
+        self.stopped_until = until;
+    }
 }
 
 /// Changes waiting to be applied. A path already waiting is not queued again (each is checked
@@ -816,6 +895,9 @@ struct Pending {
     bytes: usize,
     /// When the oldest waiting change came in.
     since: Option<Instant>,
+    /// When the oldest waiting change that alters the list came in: not one that only modified
+    /// something.
+    listed: Option<Instant>,
 }
 
 #[cfg(windows)]
@@ -825,12 +907,15 @@ impl Pending {
     fn add(&mut self, batch: Vec<Change>) -> bool {
         self.since.get_or_insert_with(Instant::now);
         for change in batch {
+            if !matches!(change, Change::Path(_)) {
+                self.listed.get_or_insert_with(Instant::now);
+            }
             if self.changes.try_reserve(1).is_err() || self.queued.try_reserve(1).is_err() {
                 self.clear();
                 return false;
             }
             match &change {
-                Change::Path(p) | Change::Added(p) => {
+                Change::Path(p) | Change::Removed(p) | Change::Added(p) => {
                     let added = matches!(change, Change::Added(_));
                     match self.queued.get_mut(p) {
                         Some(queued_added) if *queued_added || !added => continue,
@@ -853,11 +938,30 @@ impl Pending {
         true
     }
 
-    /// Whether the oldest waiting change has waited `wait` and may be applied: only while the
+    /// How long until the changes are to be applied: `wait` after the oldest one, or, when `quick`,
+    /// [`QUICK_GATHER`] after the oldest that alters the list. `None` when nothing waits.
+    fn left(&self, wait: Duration, quick: bool) -> Option<Duration> {
+        let after = |since: Option<Instant>, wait: Duration| since.map(|t| wait.saturating_sub(t.elapsed()));
+        let ordinary = after(self.since, wait);
+        let listed = after(self.listed, QUICK_GATHER).filter(|_| quick);
+        listed.into_iter().chain(ordinary).min()
+    }
+
+    /// How long to wait for more changes before looking again. At least [`QUICK_GATHER`] when the
+    /// changes are due already: they could not be applied, or the budget holds them back.
+    fn tick(&self, wait: Duration, visible: bool) -> Duration {
+        match self.left(wait, visible) {
+            Some(Duration::ZERO) => QUICK_GATHER,
+            Some(left) => left.min(FOLLOW_TICK),
+            None => FOLLOW_TICK,
+        }
+    }
+
+    /// Whether the waiting changes are due (see [`Pending::left`]) and may be applied: only while the
     /// drive is `watched`, as without a watcher it may be gone, or be another volume by now,
     /// until the job has checked it is still the indexed one.
-    fn due(&self, wait: Duration, watched: bool) -> bool {
-        watched && self.since.is_some_and(|t| t.elapsed() >= wait)
+    fn due(&self, wait: Duration, quick: bool, watched: bool) -> bool {
+        watched && self.left(wait, quick) == Some(Duration::ZERO)
     }
 
     /// Makes a batch due after the usual wait, even an empty one.
@@ -1201,6 +1305,7 @@ mod tests {
     fn test_job(indexer: &Indexer, drive: &Drive, generation: u64) -> Job {
         Job {
             drive: drive.clone(),
+            pace: Arc::clone(&indexer.pace),
             status: Arc::clone(&indexer.status),
             tx: indexer.tx.clone(),
             cancel: Arc::new(AtomicBool::new(false)),
@@ -1363,13 +1468,13 @@ mod tests {
         use crate::index::patch::Change::{Path, Renamed};
         let p = |s: &str| Path(s.to_owned());
         let mut pending = Pending::default();
-        assert!(!pending.due(Duration::ZERO, true));
+        assert!(!pending.due(Duration::ZERO, false, true));
         assert!(pending.add(vec![p("a"), p("b"), p("a")]));
         assert!(pending.add(vec![p("b"), Renamed { from: "a".into(), to: "c".into() }, p("a")]));
-        assert!(pending.due(Duration::ZERO, true));
+        assert!(pending.due(Duration::ZERO, false, true));
         // `a` again after the rename: it may name another item by then.
         assert_eq!(pending.take(), [p("a"), p("b"), Renamed { from: "a".into(), to: "c".into() }, p("a")]);
-        assert!(!pending.due(Duration::ZERO, true));
+        assert!(!pending.due(Duration::ZERO, false, true));
 
         let long = "x".repeat(1 << 16);
         let lost = (0..MAX_PENDING_BYTES >> 16).any(|i| !pending.add(vec![p(&format!("{long}{i}"))]));
@@ -1539,8 +1644,43 @@ mod tests {
     fn changes_wait_while_nothing_watches() {
         let mut pending = Pending::default();
         assert!(pending.add(vec![Change::Path("a".into())]));
-        assert!(!pending.due(Duration::ZERO, false));
-        assert!(pending.due(Duration::ZERO, true));
+        assert!(!pending.due(Duration::ZERO, true, false));
+        assert!(pending.due(Duration::ZERO, false, true));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_changes_to_the_list_are_applied_early() {
+        let long = Duration::from_secs(60);
+        let mut pending = Pending::default();
+        assert_eq!(pending.tick(long, true), FOLLOW_TICK);
+        assert!(pending.add(vec![Change::Path("a".into())]));
+        std::thread::sleep(QUICK_GATHER);
+        assert!(!pending.due(long, true, true), "only modified");
+        // Deleted after it was modified: the path waits already, but now it is urgent.
+        assert!(pending.add(vec![Change::Removed("a".into())]));
+        assert!(!pending.due(long, true, true), "what belongs together is collected first");
+        assert!(pending.tick(long, true) <= QUICK_GATHER);
+        std::thread::sleep(QUICK_GATHER);
+        assert!(pending.due(long, true, true));
+        assert!(!pending.due(long, false, true), "hidden, or too much was applied early");
+        assert_eq!(pending.tick(long, true), QUICK_GATHER, "it must not spin while it cannot apply them");
+        assert_eq!(pending.take().len(), 1);
+        assert_eq!(pending.left(long, true), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_busy_drive_uses_up_what_may_be_applied_early() {
+        let now = Instant::now();
+        let mut budget = Budget::new(now);
+        let took = Duration::from_millis(65);
+        let applied = (0..100).take_while(|_| budget.allows(now, false).then(|| budget.spend(took, true, now)).is_some()).count();
+        assert!((3..=6).contains(&applied), "{applied}");
+        assert!(budget.allows(now, true), "what the user did is shown anyway");
+        assert!(budget.allows(now + took * 20, false), "a while later it goes on");
+        budget.stop(now + MAX_APPLY_INTERVAL);
+        assert!(!budget.allows(now, true), "without memory there is no point");
     }
 
     /// A volume that cannot be read is not watched again (it may be another one); one with

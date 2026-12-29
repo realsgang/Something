@@ -35,7 +35,7 @@ fn cost(batch: &[Change]) -> usize {
         .map(|c| {
             std::mem::size_of::<Change>()
                 + match c {
-                    Change::Path(p) | Change::Added(p) => p.len(),
+                    Change::Path(p) | Change::Removed(p) | Change::Added(p) => p.len(),
                     Change::Renamed { from, to } => from.len() + to.len(),
                 }
         })
@@ -165,6 +165,7 @@ impl Watcher {
 }
 
 const FILE_ACTION_ADDED: u32 = 1;
+const FILE_ACTION_REMOVED: u32 = 2;
 const FILE_ACTION_RENAMED_OLD_NAME: u32 = 4;
 const FILE_ACTION_RENAMED_NEW_NAME: u32 = 5;
 
@@ -187,8 +188,8 @@ fn records(buf: &[u8]) -> Vec<(u32, String)> {
 }
 
 /// Turns records into changes: a rename's old and new name become one [`Change::Renamed`]; a new
-/// item, and a new name without its old one, a [`Change::Added`]; everything else, and an old
-/// name alone, names a path to check. Windows reports a move to another folder as a removal and
+/// item, and a new name without its old one, a [`Change::Added`]; a deleted one, and an old name
+/// alone, a [`Change::Removed`]; everything else names a path to check. Windows reports a move to another folder as a removal and
 /// an addition.
 fn changes(records: Vec<(u32, String)>) -> Vec<Change> {
     let mut out = Vec::new();
@@ -197,7 +198,7 @@ fn changes(records: Vec<(u32, String)>) -> Vec<Change> {
         match action {
             FILE_ACTION_RENAMED_OLD_NAME => {
                 if let Some(o) = old.replace(path) {
-                    out.push(Change::Path(o));
+                    out.push(Change::Removed(o));
                 }
             }
             FILE_ACTION_RENAMED_NEW_NAME => match old.take() {
@@ -205,20 +206,24 @@ fn changes(records: Vec<(u32, String)>) -> Vec<Change> {
                 None => out.push(Change::Added(path)),
             },
             _ => {
-                out.extend(old.take().map(Change::Path));
+                out.extend(old.take().map(Change::Removed));
                 // Each change is checked against the disk as it is now, so the same path reported
                 // again right away (added, then modified) needs checking only once.
                 if action == FILE_ACTION_ADDED {
                     if !matches!(out.last(), Some(Change::Added(p)) if *p == path) {
                         out.push(Change::Added(path));
                     }
-                } else if !matches!(out.last(), Some(Change::Path(p) | Change::Added(p)) if *p == path) {
+                } else if action == FILE_ACTION_REMOVED {
+                    if !matches!(out.last(), Some(Change::Removed(p) | Change::Added(p)) if *p == path) {
+                        out.push(Change::Removed(path));
+                    }
+                } else if !matches!(out.last(), Some(Change::Path(p) | Change::Removed(p) | Change::Added(p)) if *p == path) {
                     out.push(Change::Path(path));
                 }
             }
         }
     }
-    out.extend(old.map(Change::Path));
+    out.extend(old.map(Change::Removed));
     out
 }
 
@@ -567,10 +572,14 @@ mod tests {
             (3, "f".into()),
             (3, "f".into()),
             (FILE_ACTION_RENAMED_NEW_NAME, "lonely".into()),
+            (3, "gone".into()),
+            (FILE_ACTION_REMOVED, "gone".into()),
             (FILE_ACTION_RENAMED_OLD_NAME, "end".into()),
         ]);
+        let removed = |s: &str| Change::Removed(s.into());
         let added = |s: &str| Change::Added(s.into());
-        assert_eq!(got, [Change::Renamed { from: "old".into(), to: "new".into() }, p("half"), added("f"), added("lonely"), p("end")]);
+        let renamed = Change::Renamed { from: "old".into(), to: "new".into() };
+        assert_eq!(got, [renamed, removed("half"), added("f"), added("lonely"), p("gone"), removed("gone"), removed("end")]);
     }
 
     /// Changes beyond the byte limit are dropped and set the overflow flag, which stays set until

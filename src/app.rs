@@ -380,6 +380,11 @@ pub struct SomethingApp {
     /// for, a search still running only repeats it on a newer index, and the rows can be acted on.
     answered: Searched,
     needs_search: bool,
+    /// The index changed since the latest search started, which is repeated for it: not before
+    /// it has answered, so frequent changes cannot keep cancelling a slow one.
+    index_changed: bool,
+    /// When the latest search answered.
+    answered_at: Instant,
     /// The window is shown (not hidden in the notification area or minimized). Searches wait
     /// until it is: a drive followed live publishes a new index every few seconds, and searching
     /// each one for nobody would keep a core busy.
@@ -604,6 +609,8 @@ impl SomethingApp {
             submitted: nothing_searched.clone(),
             answered: nothing_searched,
             needs_search: true,
+            index_changed: false,
+            answered_at: Instant::now(),
             window_visible: true,
             latest_generation: 0,
             searching: false,
@@ -1082,7 +1089,7 @@ impl SomethingApp {
                 }
                 Update::Replaced(drive) => self.index = replace_drive(&mut self.drives, &self.index, drive),
             }
-            self.needs_search = true;
+            self.index_changed = true;
             self.publish_index();
         }
 
@@ -1099,6 +1106,7 @@ impl SomethingApp {
                 continue;
             }
             self.searching = false;
+            self.answered_at = Instant::now();
             if let Some(err) = res.error {
                 // Keep the previous results visible while the query is being typed.
                 self.search_error = Some(err);
@@ -1131,11 +1139,20 @@ impl SomethingApp {
 
         if self.needs_search && self.window_visible {
             self.start_search();
+        } else if self.index_changed && self.window_visible && !self.searching {
+            // A search that takes long is repeated less often.
+            let rest = (self.search_time * 4).min(Duration::from_secs(5)).saturating_sub(self.answered_at.elapsed());
+            if rest.is_zero() {
+                self.start_search();
+            } else {
+                self.egui_ctx.request_repaint_after(rest);
+            }
         }
     }
 
     fn start_search(&mut self) {
         self.needs_search = false;
+        self.index_changed = false;
         self.searching = true;
         self.submitted = Searched { query: self.query.clone(), options: self.options, sort: self.sort };
         let select = self.selected_item.clone();
@@ -1411,7 +1428,13 @@ impl SomethingApp {
                     Ok(())
                 } else {
                     let owner = editors::front_window();
-                    self.shell_in_background(ctx, move || actions::delete(owner, &paths))
+                    let pace = Arc::clone(&self.indexer.pace);
+                    self.shell_in_background(ctx, move || {
+                        let result = actions::delete(owner, &paths);
+                        // Some may be gone even when it failed or was cancelled half-way.
+                        pace.hurry();
+                        result
+                    })
                 }
             }
         };
@@ -1510,10 +1533,14 @@ impl SomethingApp {
         if !(rename || close || modal.should_close()) {
             return;
         }
-        if let Some(Renaming { path, name, .. }) = self.renaming.take()
-            && rename
-            && let Err(e) = self.shell_in_background(ctx, move || actions::rename(&fs_path(&path), &name))
-        {
+        let Some(Renaming { path, name, .. }) = self.renaming.take().filter(|_| rename) else { return };
+        let pace = Arc::clone(&self.indexer.pace);
+        let renaming = self.shell_in_background(ctx, move || {
+            actions::rename(&fs_path(&path), &name)?;
+            pace.hurry();
+            Ok(())
+        });
+        if let Err(e) = renaming {
             self.set_status(trf!("Failed: {e}", "실패: {e}"));
         }
     }
@@ -3142,6 +3169,7 @@ impl eframe::App for SomethingApp {
     /// then (the tray icon, indexing for the bar, closing) belongs here.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.window_visible = ctx.input(|i| i.viewport().visible() != Some(false) && i.viewport().minimized != Some(true));
+        self.indexer.pace.set_visible(self.window_visible);
         // Hidden by now, so nothing flashes up when the window may be drawn again.
         #[cfg(windows)]
         if !self.start_hidden && ctx.input(|i| i.viewport().visible()) == Some(false) {
@@ -3847,6 +3875,27 @@ mod tests {
         app.query = "a3".into();
         search(&mut app);
         assert!(app.paths_to_delete().len() <= 1, "another query");
+    }
+
+    /// Updates that come faster than the search answers must not keep it from ever answering.
+    #[test]
+    fn a_new_index_does_not_cancel_a_running_search() {
+        let mut app = app_showing(&["a1.txt"], "a");
+        app.submit_search();
+        app.poll();
+        let running = app.latest_generation;
+        app.index_changed = true;
+        while app.searching && app.latest_generation == running {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let start = Instant::now();
+        while app.index_changed || app.searching {
+            app.poll();
+            assert!(start.elapsed() < Duration::from_secs(10), "the new index was never searched");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(app.latest_generation, running + 1);
     }
 
     #[cfg(windows)]
