@@ -14,6 +14,7 @@
 | `src/memory.rs` | Running out of memory without ending the process: allocations that report it, and the global allocator with its reserve |
 | `src/search.rs` | Query language, parallel filtering, cross-drive merge, background searcher |
 | `src/icons.rs` | File icons: Windows' own (`SHGetFileInfoW`), loaded on threads and cached, or simple glyphs by kind |
+| `src/web_search.rs` | The search engines of the bar's web search and their addresses |
 | `src/i18n.rs` | The language of the interface; `tr` and `trf!` take the English and the Korean text side by side |
 | `src/autostart.rs` | Starting with Windows (the user's `Run` registry key), and keeping the first frame off the screen then |
 | `src/hangul.rs` | Patterns for Korean text: initial consonants and syllables still being typed |

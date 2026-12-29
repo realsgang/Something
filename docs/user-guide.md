@@ -71,8 +71,11 @@ an option yourself in the meantime.
 | `Enter` / click | Open with the default application |
 | `Ctrl+Enter` | Show in folder |
 | `Shift+Enter` | Show all results in the main window |
+| `Alt+Enter` | Search the web for the text, in the default browser |
 | `Ctrl+Shift+C` | Copy the full path |
 | `Esc`, the hotkey, or clicking elsewhere | Close the bar |
+
+What you type goes to the search engine only when you press `Alt+Enter`.
 
 Opening or showing a result in Explorer closes the bar at once. If Windows then fails to open it,
 the main window's status bar says why.
@@ -268,7 +271,7 @@ them to the external editor, since those would act on a different item.
 
 ## Settings
 
-**File → Settings…**
+**File → Settings…**, on the tabs **General**, **Index** and **Quick search** (Windows).
 
 - **Theme** — light, dark, or whichever the system uses.
 - **Icons** (Windows) — *Windows icons* are those Explorer shows: of the program that opens the file,
@@ -299,5 +302,8 @@ them to the external editor, since those would act on a different item.
   letters away from every other program. A new hotkey takes effect when you leave the field or
   close Settings; if what you typed is not a hotkey, closing Settings goes back to the one in
   effect. Turned off, closing the window exits Something.
+- **Web search** — where `Alt+Enter` in the quick search bar searches: Google, Naver, Daum, Bing,
+  YouTube, or one you add. To add one, search for something on its site, copy the address of the
+  results page and put `%s` where your search text is, e.g. `https://github.com/search?q=%s`.
 
 Settings, the window size, sort order and search options are remembered between sessions.

@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Web search from the quick search bar: `Alt+Enter` opens the browser and searches for the text.
+  Settings chooses between Google (the default), Naver, Daum, Bing and YouTube, and can add others.
 - A hotkey that opens the main window from anywhere (Windows; Settings, none by default).
 - File icons (Windows): results, the quick search bar and folder previews show the icons Explorer
   shows. Settings can choose simple one-colour icons by kind of file instead (document, picture,
@@ -31,6 +33,7 @@ All notable changes to this project are documented here. The format follows
   environment variable `ANYTHING_EDITOR` is now `SOMETHING_EDITOR`. Entries for 0.2.0 and earlier
   describe Anything.
 
+- Settings are on three tabs: General, Index and Quick search.
 - `Esc` closes the main window, as its close button does: with quick search on, Something keeps
   running in the notification area. It used to clear the search box. An open dialog, menu or text
   field takes the key first. `Ctrl+F` now selects the query, so that typing replaces it.

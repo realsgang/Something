@@ -15,6 +15,7 @@ use crate::preview::{Content, Preview, PreviewLoader, SaveError};
 use crate::quick_bar::{self, QuickBar};
 use crate::search::{Hit, Item, SearchOptions, Searcher, Sort, find_row};
 use crate::session_end::SessionEnd;
+use crate::web_search::Engines;
 use crate::util::{format_local, format_size, fs_path, group_digits, volume_name, win32_alias};
 use eframe::egui::{self, Align, Color32, Key, Layout, Modifiers, RichText};
 use egui_extras::{Column, TableBuilder};
@@ -45,6 +46,9 @@ const KEY_HOTKEY: &str = "quick_search_hotkey";
 const KEY_MAIN_HOTKEY: &str = "main_window_hotkey";
 const KEY_LANGUAGE: &str = "language";
 const KEY_THEME: &str = "theme";
+/// The search engines the user added, and the name of the one in use.
+const KEY_ENGINES: &str = "web_search_engines";
+const KEY_ENGINE: &str = "web_search_engine";
 const KEY_ICONS: &str = "icons";
 const KEY_CLOSE_NOTICE_SHOWN: &str = "close_notice_shown";
 /// Upper end of the "re-index when older than" setting: one week.
@@ -207,6 +211,13 @@ fn select_all_text(ctx: &egui::Context, id: egui::Id, text: &str) {
     state.store(ctx, id);
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SettingsTab {
+    General,
+    Index,
+    QuickSearch,
+}
+
 /// What becomes of the text in the settings' hotkey field.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum HotkeyEdit {
@@ -358,6 +369,11 @@ pub struct SomethingApp {
 
     quick_bar: Arc<Mutex<QuickBar>>,
     icons: Arc<Icons>,
+    /// Where the bar searches the web.
+    engines: Engines,
+    /// The engine being added in Settings: its name and address, and what is wrong with them.
+    new_engine: (String, String),
+    new_engine_error: Option<String>,
     bar_signals: Arc<BarSignals>,
     /// Queries the bar hands over to this window.
     from_bar: crossbeam_channel::Receiver<String>,
@@ -411,6 +427,7 @@ pub struct SomethingApp {
     show_settings: bool,
     /// Settings was shown on the last pass, so that closing it, however it happens, is noticed.
     settings_shown: bool,
+    settings_tab: SettingsTab,
     show_help: bool,
     focus_search: bool,
     /// The text field that had the focus and gets the keys itself, at the end of the last pass.
@@ -482,9 +499,11 @@ impl SomethingApp {
         let (to_main, from_bar) = crossbeam_channel::unbounded();
         let shell_errors = std::sync::mpsc::channel();
         let icons = Icons::new(IconStyle::from_key(&get(KEY_ICONS).unwrap_or_default()), indexer.elevated);
+        let engines = Engines::load(&get(KEY_ENGINES).unwrap_or_default(), &get(KEY_ENGINE).unwrap_or_default());
         let quick_bar = Arc::new(Mutex::new(QuickBar::new(
             cc.egui_ctx.clone(),
             Arc::clone(&icons),
+            engines.chosen().clone(),
             Arc::clone(&bar_signals),
             to_main,
             shell_errors.0.clone(),
@@ -532,6 +551,9 @@ impl SomethingApp {
             quitting: false,
             quick_bar,
             icons,
+            engines,
+            new_engine: Default::default(),
+            new_engine_error: None,
             bar_signals,
             from_bar,
             background: None,
@@ -563,6 +585,7 @@ impl SomethingApp {
             max_age_minutes,
             show_settings: false,
             settings_shown: false,
+            settings_tab: SettingsTab::General,
             show_help: false,
             focus_search: true,
             was_typing_in: None,
@@ -2050,8 +2073,61 @@ impl SomethingApp {
         }
     }
 
+    fn web_search_settings(&mut self, ui: &mut egui::Ui) {
+        let before = self.engines.chosen().clone();
+        ui.strong(tr("Web search", "웹 검색"));
+        ui.weak(tr("Alt+Enter in the quick search bar searches the web for the text.", "빠른 검색창에서 Alt+Enter를 누르면 입력한 말을 웹에서 검색합니다."));
+        ui.horizontal(|ui| {
+            ui.label(tr("Search engine", "검색 엔진"));
+            let mut choice = None;
+            egui::ComboBox::from_id_salt("search-engine").selected_text(before.label()).show_ui(ui, |ui| {
+                for (i, engine) in self.engines.all().iter().enumerate() {
+                    if ui.selectable_label(*engine == before, engine.label()).clicked() {
+                        choice = Some(i);
+                    }
+                }
+            });
+            if let Some(i) = choice {
+                self.engines.choose(i);
+            }
+        });
+        let mut removed = None;
+        for (i, engine) in self.engines.own() {
+            ui.horizontal(|ui| {
+                if ui.small_button(tr("Remove", "삭제")).clicked() {
+                    removed = Some(i);
+                }
+                ui.label(engine.label());
+            });
+        }
+        if let Some(i) = removed {
+            self.engines.remove(i);
+        }
+        ui.add_space(4.0);
+        ui.label(tr("Add a search engine", "검색 엔진 추가"));
+        ui.horizontal(|ui| {
+            let (name, url) = &mut self.new_engine;
+            ui.add(egui::TextEdit::singleline(name).hint_text(tr("Name", "이름")).desired_width(70.0));
+            ui.add(egui::TextEdit::singleline(url).hint_text("https://…?q=%s").desired_width(170.0))
+                .on_hover_text(tr("The address of a results page, with %s where the search text goes", "검색 결과 페이지의 주소에서 검색어 자리를 %s로 바꿔 넣으세요"));
+            if ui.button(tr("Add", "추가")).clicked() {
+                self.new_engine_error = self.engines.add(name, url).err();
+                if self.new_engine_error.is_none() {
+                    self.new_engine = Default::default();
+                }
+            }
+        });
+        if let Some(err) = &self.new_engine_error {
+            ui.colored_label(ui.visuals().error_fg_color, err);
+        }
+        if *self.engines.chosen() != before {
+            self.quick_bar.lock().unwrap_or_else(|e| e.into_inner()).set_engine(self.engines.chosen().clone());
+        }
+    }
+
     fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
+        let tab_before = self.settings_tab;
         let mut changed_drives: Vec<(char, bool)> = Vec::new();
         let mut clear_cache = false;
         let (mut quick_toggled, mut hotkey_lost_focus, mut main_hotkey_lost_focus) = (false, false, false);
@@ -2071,101 +2147,114 @@ impl SomethingApp {
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.strong(tr("Appearance", "화면"));
-                egui::Grid::new("appearance").num_columns(2).show(ui, |ui| {
-                    ui.label(tr("Theme", "테마"));
-                    ui.horizontal(|ui| {
-                        let before = self.theme;
-                        for (theme, label) in [
-                            (egui::ThemePreference::System, tr("System", "시스템 설정")),
-                            (egui::ThemePreference::Light, tr("Light", "밝게")),
-                            (egui::ThemePreference::Dark, tr("Dark", "어둡게")),
-                        ] {
-                            ui.selectable_value(&mut self.theme, theme, label);
-                        }
-                        if self.theme != before {
-                            ctx.set_theme(self.theme);
-                        }
-                    });
-                    ui.end_row();
-                    ui.label(tr("Language", "언어"));
-                    ui.horizontal(|ui| {
-                        let before = self.language;
-                        // Each language by its own name, for whoever cannot read the current one.
-                        for (language, label) in [
-                            (Language::System, tr("System", "시스템 설정")),
-                            (Language::Korean, "한국어"),
-                            (Language::English, "English"),
-                        ] {
-                            ui.selectable_value(&mut self.language, language, label);
-                        }
-                        if self.language != before {
-                            self.language.apply();
-                            ctx.request_repaint();
-                        }
-                    });
-                    ui.end_row();
-                    // Elsewhere there are only the simple ones.
+                ui.set_min_width(330.0);
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.settings_tab, SettingsTab::General, tr("General", "일반"));
+                    ui.selectable_value(&mut self.settings_tab, SettingsTab::Index, tr("Index", "인덱스"));
+                    // The hotkeys, the bar and the tray icon exist on Windows only.
                     if cfg!(windows) {
-                        ui.label(tr("Icons", "아이콘"));
+                        ui.selectable_value(&mut self.settings_tab, SettingsTab::QuickSearch, tr("Quick search", "빠른 검색"));
+                    }
+                });
+                ui.separator();
+                ui.add_space(4.0);
+
+                if self.settings_tab == SettingsTab::General {
+                    ui.strong(tr("Appearance", "화면"));
+                    egui::Grid::new("appearance").num_columns(2).show(ui, |ui| {
+                        ui.label(tr("Theme", "테마"));
                         ui.horizontal(|ui| {
-                            let mut style = self.icons.style();
-                            ui.selectable_value(&mut style, IconStyle::System, tr("Windows icons", "실제 아이콘"));
-                            ui.selectable_value(&mut style, IconStyle::Simple, tr("Simple icons", "단순 아이콘"));
-                            self.icons.set_style(style);
+                            let before = self.theme;
+                            for (theme, label) in [
+                                (egui::ThemePreference::System, tr("System", "시스템 설정")),
+                                (egui::ThemePreference::Light, tr("Light", "밝게")),
+                                (egui::ThemePreference::Dark, tr("Dark", "어둡게")),
+                            ] {
+                                ui.selectable_value(&mut self.theme, theme, label);
+                            }
+                            if self.theme != before {
+                                ctx.set_theme(self.theme);
+                            }
                         });
                         ui.end_row();
-                    }
-                });
-                ui.add_space(10.0);
-
-                #[cfg(windows)]
-                {
-                    ui.strong(tr("Startup", "시작"));
-                    autostart_toggled = ui
-                        .checkbox(&mut self.autostart, tr("Start with Windows", "Windows 시작 시 자동 실행"))
-                        .on_hover_text(tr(
-                            "Starts in the notification area without opening the window. With quick search off, the window opens.",
-                            "창을 열지 않고 알림 영역에서 시작합니다. 빠른 검색이 꺼져 있으면 창이 열립니다.",
-                        ))
-                        .changed();
+                        ui.label(tr("Language", "언어"));
+                        ui.horizontal(|ui| {
+                            let before = self.language;
+                            // Each language by its own name, for whoever cannot read the current one.
+                            for (language, label) in [
+                                (Language::System, tr("System", "시스템 설정")),
+                                (Language::Korean, "한국어"),
+                                (Language::English, "English"),
+                            ] {
+                                ui.selectable_value(&mut self.language, language, label);
+                            }
+                            if self.language != before {
+                                self.language.apply();
+                                ctx.request_repaint();
+                            }
+                        });
+                        ui.end_row();
+                        // Elsewhere there are only the simple ones.
+                        if cfg!(windows) {
+                            ui.label(tr("Icons", "아이콘"));
+                            ui.horizontal(|ui| {
+                                let mut style = self.icons.style();
+                                ui.selectable_value(&mut style, IconStyle::System, tr("Windows icons", "실제 아이콘"));
+                                ui.selectable_value(&mut style, IconStyle::Simple, tr("Simple icons", "단순 아이콘"));
+                                self.icons.set_style(style);
+                            });
+                            ui.end_row();
+                        }
+                    });
                     ui.add_space(10.0);
+
+                    #[cfg(windows)]
+                    {
+                        ui.strong(tr("Startup", "시작"));
+                        autostart_toggled = ui
+                            .checkbox(&mut self.autostart, tr("Start with Windows", "Windows 시작 시 자동 실행"))
+                            .on_hover_text(tr(
+                                "Starts in the notification area without opening the window. With quick search off, the window opens.",
+                                "창을 열지 않고 알림 영역에서 시작합니다. 빠른 검색이 꺼져 있으면 창이 열립니다.",
+                            ))
+                            .changed();
+                        ui.add_space(10.0);
+                    }
+
+                    ui.strong(tr("External editor", "외부 편집기"));
+                    ui.label(tr("Command used by “External editor” and Ctrl+E. The file path is appended.", "“외부 편집기”와 Ctrl+E에 사용할 명령입니다. 뒤에 파일 경로가 붙습니다."));
+                    ui.text_edit_singleline(&mut self.editor);
                 }
 
-                ui.strong(tr("External editor", "외부 편집기"));
-                ui.label(tr("Command used by “External editor” and Ctrl+E. The file path is appended.", "“외부 편집기”와 Ctrl+E에 사용할 명령입니다. 뒤에 파일 경로가 붙습니다."));
-                ui.text_edit_singleline(&mut self.editor);
-                ui.add_space(10.0);
+                if self.settings_tab == SettingsTab::Index {
+                    ui.strong(tr("Drives", "드라이브"));
+                    for d in &self.drives {
+                        let mut on = !self.excluded.contains(&d.letter);
+                        let mut label = volume_name(d.letter);
+                        if !d.label.is_empty() {
+                            label.push_str(&format!("  {}", d.label));
+                        }
+                        if !d.filesystem.is_empty() {
+                            label.push_str(&format!("  ({})", d.filesystem));
+                        }
+                        if ui.checkbox(&mut on, label).changed() {
+                            changed_drives.push((d.letter, on));
+                        }
+                    }
+                    ui.add_space(10.0);
 
-                ui.strong(tr("Drives", "드라이브"));
-                for d in &self.drives {
-                    let mut on = !self.excluded.contains(&d.letter);
-                    let mut label = volume_name(d.letter);
-                    if !d.label.is_empty() {
-                        label.push_str(&format!("  {}", d.label));
-                    }
-                    if !d.filesystem.is_empty() {
-                        label.push_str(&format!("  ({})", d.filesystem));
-                    }
-                    if ui.checkbox(&mut on, label).changed() {
-                        changed_drives.push((d.letter, on));
+                    ui.strong(tr("Index", "인덱스"));
+                    ui.horizontal(|ui| {
+                        ui.label(tr("Re-index on startup when older than", "시작할 때 이보다 오래된 인덱스는 다시 만들기:"));
+                        ui.add(egui::DragValue::new(&mut self.max_age_minutes).range(0..=MAX_AGE_LIMIT_MINUTES).suffix(tr(" min", "분")));
+                    });
+                    ui.weak(trf!("Cache: {}", "캐시: {}", data_dir().join("index").display()));
+                    if ui.button(tr("Delete cached indexes", "저장된 인덱스 삭제")).clicked() {
+                        clear_cache = true;
                     }
                 }
-                ui.add_space(10.0);
 
-                ui.strong(tr("Index", "인덱스"));
-                ui.horizontal(|ui| {
-                    ui.label(tr("Re-index on startup when older than", "시작할 때 이보다 오래된 인덱스는 다시 만들기:"));
-                    ui.add(egui::DragValue::new(&mut self.max_age_minutes).range(0..=MAX_AGE_LIMIT_MINUTES).suffix(tr(" min", "분")));
-                });
-                ui.weak(trf!("Cache: {}", "캐시: {}", data_dir().join("index").display()));
-                if ui.button(tr("Delete cached indexes", "저장된 인덱스 삭제")).clicked() {
-                    clear_cache = true;
-                }
-                ui.add_space(10.0);
-
-                // The hotkey and tray icon exist on Windows only.
-                if cfg!(windows) {
+                if self.settings_tab == SettingsTab::QuickSearch {
                     ui.strong(tr("Quick search", "빠른 검색"));
                     quick_toggled = ui
                         .checkbox(&mut self.quick_search, tr("Search from anywhere with a hotkey", "단축키로 어디서나 검색"))
@@ -2196,11 +2285,14 @@ impl SomethingApp {
                     for err in errors.into_iter().flatten() {
                         ui.colored_label(ui.visuals().error_fg_color, err);
                     }
+                    ui.add_space(10.0);
+                    self.web_search_settings(ui);
                 }
             });
         self.show_settings = open;
         // However Settings closed (its button, Esc), the field went with it without losing focus.
-        let settings_closed = std::mem::replace(&mut self.settings_shown, open) && !open;
+        // So it does when another tab is chosen.
+        let settings_closed = std::mem::replace(&mut self.settings_shown, open) && !open || self.settings_tab != tab_before;
 
         #[cfg(windows)]
         if autostart_toggled {
@@ -2319,6 +2411,7 @@ impl SomethingApp {
                             ("Enter", tr("open", "열기")),
                             ("Ctrl+Enter", tr("show in folder", "폴더에서 보기")),
                             ("Shift+Enter", tr("show all results in this window", "이 창에서 모든 결과 보기")),
+                            ("Alt+Enter", tr("search the web for the text", "입력한 말을 웹에서 검색")),
                             ("Ctrl+Shift+C", tr("copy full path", "전체 경로 복사")),
                             ("Esc", tr("close the bar", "검색창 닫기")),
                         ];
@@ -2646,6 +2739,8 @@ impl eframe::App for SomethingApp {
         storage.set_string(KEY_QUICK_SEARCH, if self.quick_search { "1" } else { "0" }.into());
         // Not the field's text, which may be half-typed.
         storage.set_string(KEY_HOTKEY, self.hotkey.to_string());
+        storage.set_string(KEY_ENGINES, self.engines.own_to_save());
+        storage.set_string(KEY_ENGINE, self.engines.chosen_to_save());
         storage.set_string(KEY_MAIN_HOTKEY, self.main_hotkey.map(|h| h.to_string()).unwrap_or_default());
         storage.set_string(KEY_CLOSE_NOTICE_SHOWN, if self.close_notice_shown { "1" } else { "0" }.into());
     }

@@ -185,6 +185,41 @@ pub fn open(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Opens a web address in the default browser. Only `http` and `https`: the shell would run a
+/// program given in its place.
+pub fn open_url(url: &str) -> io::Result<()> {
+    if !["https://", "http://"].iter().any(|scheme| url.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme))) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a web address"));
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let (verb, file) = (wide("open"), wide(url));
+        // SAFETY: zero is a valid initial state for this plain struct.
+        let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+        info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.fMask = SEE_MASK_NOASYNC;
+        info.lpVerb = verb.as_ptr();
+        info.lpFile = file.as_ptr();
+        info.nShow = SW_SHOWNORMAL;
+        // SAFETY: `info` is initialised, and its strings outlive the call.
+        if unsafe { ShellExecuteExW(&mut info) } != 0 {
+            return Ok(());
+        }
+        let last = io::Error::last_os_error();
+        shell_failure(last, info.hInstApp as isize).map_or(Ok(()), Err)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        run_launcher(Command::new("/usr/bin/open").arg(url))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        run_launcher(Command::new("xdg-open").arg(url))
+    }
+}
+
 /// Runs `open` or `xdg-open` to the end (callers are on a worker thread). They hand the item to
 /// its application and exit. A dropped child is never waited for, so each one used to stay a
 /// zombie until Something quit, and a launcher that failed (no application for the file) was
@@ -562,6 +597,21 @@ mod tests {
     }
 
     /// FC-17: a quote in the path used to end Explorer's argument and add switches of its own.
+    #[test]
+    fn only_web_addresses_open_in_the_browser() {
+        for url in ["calc.exe", "file:///C:/Windows", "httpsx://a", "", "보험"] {
+            assert_eq!(open_url(url).unwrap_err().kind(), io::ErrorKind::InvalidInput, "{url}");
+        }
+    }
+
+    /// Opens a browser tab: run it by hand.
+    #[test]
+    #[ignore = "opens the browser"]
+    fn a_web_address_opens_in_the_browser() {
+        let _com = ComApartment::enter();
+        open_url("https://www.google.com/search?q=%ED%85%8C%EC%8A%A4%ED%8A%B8").unwrap();
+    }
+
     #[test]
     fn reveal_refuses_quotes_in_paths() {
         assert_eq!(select_arg(Path::new(r"C:\dir\a b.txt")).unwrap(), r#"/select,"C:\dir\a b.txt""#);

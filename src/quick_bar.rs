@@ -14,6 +14,7 @@ use crate::trf;
 use crate::index::{ATTR_HIDDEN, ATTR_SYSTEM, Index, VolumeIndex, fold_case};
 use crate::icons::Icons;
 use crate::search::{Hit, SearchOptions, Searcher, Sort};
+use crate::web_search::Engine;
 use crate::util::{group_digits, win32_alias};
 use crossbeam_channel::Sender;
 use eframe::egui::{self, Align2, FontId, Key, Modifiers, RichText};
@@ -187,12 +188,16 @@ enum Command {
     Close,
     /// Show all results in the main window.
     ShowAll,
+    /// Search the web for the text.
+    WebSearch,
     Activate(Activate),
 }
 
 pub struct QuickBar {
     ctx: egui::Context,
     icons: Arc<Icons>,
+    /// Where Alt+Enter searches the web.
+    engine: Engine,
     index: Index,
     query: String,
     searcher: Searcher,
@@ -230,6 +235,7 @@ impl QuickBar {
     pub fn new(
         ctx: egui::Context,
         icons: Arc<Icons>,
+        engine: Engine,
         signals: Arc<BarSignals>,
         to_main: Sender<String>,
         shell_errors: std::sync::mpsc::Sender<String>,
@@ -238,6 +244,7 @@ impl QuickBar {
         QuickBar {
             ctx,
             icons,
+            engine,
             index: Index::default(),
             query: String::new(),
             searcher: Searcher::with_ranker(
@@ -263,6 +270,10 @@ impl QuickBar {
             shell_errors,
             last_height: height(0, false),
         }
+    }
+
+    pub fn set_engine(&mut self, engine: Engine) {
+        self.engine = engine;
     }
 
     /// A newer index snapshot. While the bar is closed it is only remembered for the next search.
@@ -367,19 +378,25 @@ impl QuickBar {
             Activate::Open | Activate::Reveal => {
                 let path = PathBuf::from(&full);
                 let reveal = matches!(action, Activate::Reveal);
-                let errors = self.shell_errors.clone();
-                let main = self.ctx.clone();
-                actions::in_background(
-                    move || if reveal { actions::reveal(&path) } else { actions::open(&path) },
-                    move |result| {
-                        if let Err(e) = result {
-                            let _ = errors.send(e.to_string());
-                            main.request_repaint();
-                        }
-                    },
-                )
+                self.launch(move || if reveal { actions::reveal(&path) } else { actions::open(&path) })
             }
         };
+        self.close_unless_failed(result);
+    }
+
+    /// Runs a shell action on a worker; the main window reports its failure.
+    fn launch(&self, action: impl FnOnce() -> std::io::Result<()> + Send + 'static) -> std::io::Result<()> {
+        let errors = self.shell_errors.clone();
+        let main = self.ctx.clone();
+        actions::in_background(action, move |result| {
+            if let Err(e) = result {
+                let _ = errors.send(e.to_string());
+                main.request_repaint();
+            }
+        })
+    }
+
+    fn close_unless_failed(&mut self, result: std::io::Result<()>) {
         match result {
             Ok(()) => self.close(),
             Err(e) => self.error = Some(trf!("Failed: {e}", "실패: {e}")),
@@ -391,7 +408,7 @@ impl QuickBar {
     /// Enter can arrive in one frame, and acting before the edit would use the previous query's
     /// rows and text.
     fn read_keys(&mut self, ctx: &egui::Context) -> Option<Command> {
-        let (mut close, mut to_main, mut action) = (false, false, None);
+        let (mut close, mut to_main, mut web, mut action) = (false, false, false, None);
         let mut nav = 0isize;
         ctx.input_mut(|i| {
             close = take_plain_key(i, Key::Escape);
@@ -401,7 +418,9 @@ impl QuickBar {
             if take_plain_key(i, Key::ArrowUp) {
                 nav = -1;
             }
-            if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::C) {
+            if i.consume_key(Modifiers::ALT, Key::Enter) {
+                web = true;
+            } else if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::C) {
                 action = Some(Activate::CopyPath);
             } else if i.consume_key(Modifiers::COMMAND, Key::Enter) {
                 action = Some(Activate::Reveal);
@@ -418,6 +437,8 @@ impl QuickBar {
             Some(Command::Close)
         } else if to_main {
             Some(Command::ShowAll)
+        } else if web {
+            Some(Command::WebSearch)
         } else {
             action.map(Command::Activate)
         }
@@ -430,6 +451,13 @@ impl QuickBar {
                 let _ = self.to_main.send(self.query.clone());
                 ctx.request_repaint_of(egui::ViewportId::ROOT);
                 self.close();
+            }
+            // Needs no results, so it does not wait for any.
+            Command::WebSearch if self.query.trim().is_empty() => {}
+            Command::WebSearch => {
+                let address = self.engine.address(&self.query);
+                let result = self.launch(move || actions::open_url(&address));
+                self.close_unless_failed(result);
             }
             // The rows are those of an older query until the search for this one has answered.
             Command::Activate(_) if self.answered != self.query => {}
@@ -555,7 +583,7 @@ impl QuickBar {
                 ui.allocate_ui(egui::vec2(ui.available_width(), FOOTER_HEIGHT), |ui| {
                     ui.set_min_height(FOOTER_HEIGHT);
                     ui.centered_and_justified(|ui| {
-                        ui.label(self.footer(ui.visuals()));
+                        ui.add(egui::Label::new(self.footer(ui.visuals())).truncate());
                     });
                 });
             }
@@ -584,9 +612,10 @@ impl QuickBar {
         if let Some(err) = &self.error {
             return RichText::new(err).size(FOOTER_TEXT).color(visuals.error_fg_color);
         }
+        let engine = self.engine.label();
         let text = if !self.rows.is_empty() {
             trf!(
-                "{} results   ·   Enter open   ·   Ctrl+Enter show in folder   ·   Shift+Enter all results", "결과 {}개   ·   Enter 열기   ·   Ctrl+Enter 폴더에서 보기   ·   Shift+Enter 전체 결과",
+                "{} results  ·  Enter open  ·  Ctrl+Enter show in folder  ·  Shift+Enter all  ·  Alt+Enter {engine}", "결과 {}개  ·  Enter 열기  ·  Ctrl+Enter 폴더에서 보기  ·  Shift+Enter 전체  ·  Alt+Enter {engine} 검색",
                 group_digits(self.total)
             )
         } else if self.searching {
@@ -594,7 +623,7 @@ impl QuickBar {
         } else if self.index.volumes.is_empty() {
             tr("Indexing drives…", "드라이브를 인덱싱하는 중…").to_string()
         } else {
-            tr("No results", "결과 없음").to_string()
+            trf!("No results  ·  Alt+Enter {engine}", "결과 없음  ·  Alt+Enter {engine} 검색")
         };
         RichText::new(text).size(FOOTER_TEXT).weak()
     }
@@ -742,7 +771,7 @@ mod tests {
         let (index, hits) = index(&[("code.exe", 0), ("code.txt", 0)]);
         let (to_main, _) = crossbeam_channel::unbounded();
         let (errors, _) = std::sync::mpsc::channel();
-        let mut bar = QuickBar::new(egui::Context::default(), Icons::new(crate::icons::IconStyle::Simple, false), Arc::default(), to_main, errors);
+        let mut bar = QuickBar::new(egui::Context::default(), Icons::new(crate::icons::IconStyle::Simple, false), crate::web_search::Engines::load("", "").chosen().clone(), Arc::default(), to_main, errors);
         bar.index = index.clone();
         bar.shown = index;
         bar.total = hits.len();
@@ -833,6 +862,28 @@ mod tests {
         bar.needs_search = true;
         finish_search(&mut bar);
         assert_eq!((bar.rows.len(), bar.selected), (2, 0));
+    }
+
+    #[test]
+    fn alt_enter_searches_the_web_and_opens_no_file() {
+        let ctx = egui::Context::default();
+        let mut bar = bar_showing_rows();
+        let press = |modifiers| egui::RawInput {
+            events: vec![egui::Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers }],
+            ..Default::default()
+        };
+        let mut command = |modifiers| {
+            let mut command = None;
+            let mut output = ctx.run_ui(press(modifiers), |_| command = command.or(bar.read_keys(&ctx)));
+            output.textures_delta.clear();
+            command
+        };
+        assert!(matches!(command(Modifiers::ALT), Some(Command::WebSearch)));
+        assert!(matches!(command(Modifiers::NONE), Some(Command::Activate(Activate::Open))));
+        // Nothing typed, nothing searched: the bar stays.
+        bar.query = "  ".into();
+        bar.run(Command::WebSearch, &ctx);
+        assert!(bar.is_open);
     }
 
     /// Alt+F4 in the frame the hotkey reopens the bar: the bar ends up open, so the next press
