@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-29
+
 ### 변경
 
 - 메인 창을 닫았다가 다시 열면 검색창이 비어 있습니다. 전에는 마지막 검색어가 남아 있었습니다.
@@ -913,7 +915,8 @@
   saved to the cache) and lock the real helper out. Anything now checks that the connected
   process is the helper it started, disconnects anyone else and keeps waiting for the helper.
 
-[Unreleased]: https://github.com/realsgang/Something/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/realsgang/Something/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/realsgang/Something/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/realsgang/Something/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/PierrunoYT/Anything/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/PierrunoYT/Anything/releases/tag/v0.1.0
