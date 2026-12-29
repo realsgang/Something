@@ -554,9 +554,85 @@ fn resolve_program_in(program: &str, path_var: Option<&std::ffi::OsStr>, pathext
 }
 
 
+/// Deletes the files the way Explorer does: into the recycle bin, or for good after asking where
+/// a drive has none. `owner` is the window the questions belong to.
+#[cfg(windows)]
+pub fn delete(owner: isize, paths: &[String]) -> io::Result<()> {
+    use windows_sys::Win32::UI::Shell::{FOF_ALLOWUNDO, FOF_WANTNUKEWARNING};
+    delete_with(owner, paths, FOF_ALLOWUNDO | FOF_WANTNUKEWARNING)
+}
+
+#[cfg(windows)]
+fn delete_with(owner: isize, paths: &[String], flags: u32) -> io::Result<()> {
+    use windows_sys::Win32::UI::Shell::{FO_DELETE, SHFILEOPSTRUCTW, SHFileOperationW};
+    // Each path ends in a NUL, and the list in one more.
+    let list = wide(&paths.iter().map(|path| format!("{path}\0")).collect::<String>());
+    let mut operation = SHFILEOPSTRUCTW {
+        hwnd: owner as _,
+        wFunc: FO_DELETE,
+        pFrom: list.as_ptr(),
+        fFlags: flags as u16,
+        ..Default::default()
+    };
+    // SAFETY: the list ends in two NULs and outlives the call; the fields left zero are optional.
+    let code = unsafe { SHFileOperationW(&mut operation) };
+    // Its codes are its own, not Win32's. Windows has shown the reason, unless the user cancelled.
+    if code == 0 || operation.fAnyOperationsAborted != 0 {
+        Ok(())
+    } else {
+        Err(io::Error::other(trf!("could not delete (code {code:#x})", "삭제하지 못했습니다 (코드 {code:#x})")))
+    }
+}
+
+/// Gives the file another name in its folder. An existing file of that name is left alone.
+#[cfg(windows)]
+pub fn rename(path: &Path, name: &str) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    let text = |path: &Path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (from, to) = (text(path), text(&path.with_file_name(name)));
+    // Not `std::fs::rename`, which replaces an existing file.
+    // SAFETY: both paths are NUL-terminated and outlive the call.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn renaming_never_replaces_another_file() {
+        let dir = std::env::temp_dir().join(format!("something-rename-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["하나.txt", "둘.txt"] {
+            std::fs::write(dir.join(name), name).unwrap();
+        }
+        assert!(rename(&dir.join("하나.txt"), "둘.txt").is_err());
+        assert_eq!(std::fs::read_to_string(dir.join("둘.txt")).unwrap(), "둘.txt");
+        rename(&dir.join("하나.txt"), "셋.txt").unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("셋.txt")).unwrap(), "하나.txt");
+        assert!(!dir.join("하나.txt").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Without questions and without the recycle bin, which tests leave alone.
+    #[cfg(windows)]
+    #[test]
+    fn several_files_are_deleted_together() {
+        let _com = ComApartment::enter();
+        let dir = std::env::temp_dir().join(format!("something-delete-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = ["하나.txt", "둘.txt"].map(|name| dir.join(name));
+        for path in &paths {
+            std::fs::write(path, "x").unwrap();
+        }
+        let list = paths.each_ref().map(|path| path.display().to_string());
+        delete_with(0, &list, windows_sys::Win32::UI::Shell::FOF_NO_UI).unwrap();
+        assert!(paths.iter().all(|path| !path.exists()));
+        assert!(delete_with(0, &list, windows_sys::Win32::UI::Shell::FOF_NO_UI).is_err(), "already gone");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn splits_editor_command_lines() {

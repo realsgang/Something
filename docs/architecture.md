@@ -23,7 +23,7 @@
 | `src/hotkey.rs` | Hotkey parsing; the background thread with the global hotkey and the tray icon |
 | `src/session_end.rs` | Holds up signing out and shutting down while the inline editor has unsaved changes: on Windows it subclasses the main window to answer `WM_QUERYENDSESSION`; on macOS it adds `applicationShouldTerminate:` to winit's application delegate, which also covers Quit in the Dock's menu |
 | `src/preview.rs` | Preview content (bounded image decoding) and inline editing (encoding, line endings, conflicts, save backups and their cleanup) |
-| `src/actions.rs` | Shell integration: open, reveal, properties and the external editor (resolved on `PATH` and launched on short-lived worker threads with COM initialised; the properties thread handles messages until its dialog closes) |
+| `src/actions.rs` | Shell integration: open, reveal, properties, deleting, renaming and the external editor (resolved on `PATH` and launched on short-lived worker threads with COM initialised; the properties thread handles messages until its dialog closes) |
 | `src/editors.rs` | The external editors Settings offers: the installed ones, looked for on a worker thread (usual folders and `App Paths` on Windows, `/Applications` on macOS, `PATH` on Linux), and the file dialog for any other program (Windows) |
 | `src/util.rs` | FILETIME and size formatting, local-time helpers, verbatim file-system paths (`fs_path`) and detection of names Win32 would rewrite (`win32_alias`) |
 

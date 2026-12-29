@@ -20,7 +20,7 @@ use crate::web_search::Engines;
 use crate::util::{format_local, format_size, fs_path, group_digits, volume_name, win32_alias};
 use eframe::egui::{self, Align, Color32, Key, Layout, Modifiers, RichText};
 use egui_extras::{Column, TableBuilder};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -64,6 +64,13 @@ const PREVIEW_TEXT_ID: &str = "preview_text";
 /// The inline editor. One id for every file, its state (undo history, cursor) reset whenever
 /// an edit session starts, so Undo never brings back another file's or an earlier session's text.
 const PREVIEW_EDIT_ID: &str = "preview_edit";
+
+/// Id of the text field for a new file name.
+#[cfg(windows)]
+const RENAME_ID: &str = "new_name";
+
+/// The most results one Shift selection takes in; the path of each is kept.
+const RANGE_LIMIT: usize = 10_000;
 
 /// What a search looks for, and the order of its results.
 #[derive(Clone, PartialEq)]
@@ -119,6 +126,23 @@ struct EditorConfirm {
     file: PathBuf,
     /// The program the editor command resolved to, which is what runs once confirmed.
     program: Result<PathBuf, String>,
+}
+
+/// The file being renamed, and what its new name is so far.
+#[cfg(windows)]
+struct Renaming {
+    path: String,
+    name: String,
+    /// How many characters are selected at first.
+    select: usize,
+    /// The text field has had the keyboard.
+    started: bool,
+}
+
+/// Whether Windows takes `name` for a file as it is.
+#[cfg(windows)]
+fn usable_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(|c: char| c.is_control() || "\\/:*?\"<>|".contains(c)) && !win32_alias(name)
 }
 
 /// Closing the window to the notification area. The search is emptied after the window has left the
@@ -331,6 +355,10 @@ enum RowAction {
     EditExternal,
     CopyPath,
     CopyName,
+    #[cfg(windows)]
+    Rename,
+    #[cfg(windows)]
+    Delete,
 }
 
 pub struct SomethingApp {
@@ -369,6 +397,14 @@ pub struct SomethingApp {
     selected_item: Option<Item>,
     /// The selected item left the results of the query it was selected in (deleted, renamed).
     selection_lost: bool,
+    /// The paths of all selected results when Shift or Ctrl selected several; otherwise empty.
+    several: HashSet<String>,
+    /// Where a Shift selection starts, if not at the selected item.
+    range_start: Option<Item>,
+    /// The keyboard leaves the search box for the results in this pass.
+    to_results: bool,
+    #[cfg(windows)]
+    renaming: Option<Renaming>,
     /// The result clicked last: a double-click opens it only if both clicks were on it.
     last_clicked: Option<Item>,
     /// What the context menu, if one is open, was opened on.
@@ -579,6 +615,11 @@ impl SomethingApp {
             selected_row: None,
             selected_item: None,
             selection_lost: false,
+            several: HashSet::new(),
+            range_start: None,
+            to_results: false,
+            #[cfg(windows)]
+            renaming: None,
             last_clicked: None,
             row_menu: None,
             scroll_to_selected: false,
@@ -900,6 +941,10 @@ impl SomethingApp {
     /// going away: when it is back, it must not show the old results first.
     fn reset_search(&mut self) {
         self.query.clear();
+        #[cfg(windows)]
+        {
+            self.renaming = None;
+        }
         self.selected_item = None;
         self.restore_selection(None);
         // `restore_selection` leaves the preview alone when nothing was selected.
@@ -1067,6 +1112,9 @@ impl SomethingApp {
             self.answered = self.submitted.clone();
             let had_selection = self.selected_item.is_some();
             self.restore_selection(res.row);
+            if !same_query || self.selected.is_none() {
+                self.forget_several();
+            }
             // A new query starts without a selection if its results do not have the item.
             self.selection_lost = same_query && (self.selection_lost || had_selection && self.selected_item.is_none());
         }
@@ -1147,7 +1195,83 @@ impl SomethingApp {
         self.select(row);
     }
 
+    fn forget_several(&mut self) {
+        self.several.clear();
+        self.range_start = None;
+    }
+
+    fn path_in(&self, row: usize) -> String {
+        let hit = self.hits[row];
+        self.shown.volume(hit.vol).full_path(hit.idx)
+    }
+
+    fn is_selected(&self, row: usize) -> bool {
+        if self.several.is_empty() { self.selected_row == Some(row) } else { self.several.contains(&self.path_in(row)) }
+    }
+
+    /// Shift: selects from the start of the range to `row`.
+    fn select_to(&mut self, row: usize) {
+        let start = self.range_start.clone().or_else(|| self.selected_item.clone());
+        let Some((start, first)) = start.and_then(|item| {
+            let first = locate(&self.shown, &self.hits, self.answered.sort, &item, self.selected_row?)?;
+            Some((item, first))
+        }) else {
+            return self.request_select(row);
+        };
+        let rows = first.min(row)..=first.max(row);
+        if rows.end() - rows.start() >= RANGE_LIMIT {
+            self.set_status(trf!("At most {} items can be selected at once", "한 번에 {}개까지 선택할 수 있습니다", group_digits(RANGE_LIMIT)));
+            return;
+        }
+        self.request_select(row);
+        // Unsaved changes in the preview can hold the selection where it is.
+        if self.selected_row == Some(row) {
+            self.several = rows.map(|row| self.path_in(row)).collect();
+            self.range_start = Some(start);
+        }
+    }
+
+    /// Ctrl: adds `row` to the selection, or takes it out. The last one stays.
+    fn select_also(&mut self, row: usize) {
+        let mut several = std::mem::take(&mut self.several);
+        if several.is_empty() {
+            several.extend(self.selected_item.as_ref().map(|item| item.path.clone()));
+        }
+        let path = self.path_in(row);
+        let mut current = Some(row);
+        if several.len() > 1 && several.remove(&path) {
+            // The preview and the other commands go on with one that is still selected.
+            current = self.selected_row.filter(|&selected| selected != row).or_else(|| (0..self.hits.len()).find(|&row| several.contains(&self.path_in(row))));
+        } else {
+            several.insert(path);
+        }
+        let start = Item::of(&self.shown, self.hits[row]);
+        if let Some(current) = current {
+            self.request_select(current);
+            if self.selected_row == Some(current) {
+                self.range_start = Some(start);
+            }
+        }
+        self.several = several;
+    }
+
+    /// The paths Del is for: the selected rows among those shown now, and nothing that has left them.
+    #[cfg(windows)]
+    fn paths_to_delete(&self) -> Vec<String> {
+        if self.several.is_empty() {
+            return self.selected_item.iter().map(|item| item.path.clone()).collect();
+        }
+        // Comparing names first spares building the path of every result.
+        let names: HashSet<&str> = self.several.iter().filter_map(|path| path.rsplit('\\').next()).collect();
+        (0..self.hits.len())
+            .filter(|&row| names.contains(self.shown.volume(self.hits[row].vol).name(self.hits[row].idx)))
+            .map(|row| self.path_in(row))
+            .filter(|path| self.several.contains(path))
+            .collect()
+    }
+
     fn select(&mut self, row: usize) {
+        self.forget_several();
         let hit = self.hits[row];
         self.selected = Some(hit);
         self.selected_row = Some(row);
@@ -1268,6 +1392,28 @@ impl SomethingApp {
                 }
                 Ok(())
             }
+            #[cfg(windows)]
+            RowAction::Rename => {
+                // The name without its extension is selected, ready to be typed over.
+                let stem = std::path::Path::new(&name).file_stem().map_or(0, |stem| stem.to_string_lossy().chars().count());
+                let length = if v.entry(hit.idx).is_dir() { name.chars().count() } else { stem };
+                self.renaming = Some(Renaming { path: full, name, select: length, started: false });
+                Ok(())
+            }
+            #[cfg(windows)]
+            RowAction::Delete => {
+                let paths = self.paths_to_delete();
+                if paths.iter().any(|path| win32_alias(path)) {
+                    Err(std::io::Error::other(
+                        tr("the name ends in a dot or space or is a device name, so Windows would delete a different item", "이름이 점이나 공백으로 끝나거나 장치 이름이어서 Windows가 다른 항목을 삭제하게 됩니다"),
+                    ))
+                } else if paths.is_empty() {
+                    Ok(())
+                } else {
+                    let owner = editors::front_window();
+                    self.shell_in_background(ctx, move || actions::delete(owner, &paths))
+                }
+            }
         };
         if let Err(e) = result {
             self.set_status(trf!("Failed: {e}", "실패: {e}"));
@@ -1325,6 +1471,50 @@ impl SomethingApp {
                     }
                 }
             }
+        }
+    }
+
+    /// Asks for the new name of a file.
+    #[cfg(windows)]
+    fn rename_modal(&mut self, ctx: &egui::Context) {
+        let Some(renaming) = &mut self.renaming else { return };
+        let (mut rename, mut close) = (false, false);
+        let modal = egui::Modal::new(egui::Id::unique("renaming")).show(ctx, |ui| {
+            ui.set_width(400.0);
+            ui.heading(tr("Rename", "이름 바꾸기"));
+            let field = ui.add(egui::TextEdit::singleline(&mut renaming.name).id(egui::Id::unique(RENAME_ID)).desired_width(f32::INFINITY));
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            let usable = usable_name(&renaming.name);
+            if !usable {
+                ui.colored_label(ui.visuals().error_fg_color, tr("This cannot be a file name.", "파일 이름으로 쓸 수 없습니다."));
+            }
+            // Until it has the keyboard: it cannot get it while the dialog is only being measured.
+            if !renaming.started && field.has_focus() {
+                renaming.started = true;
+                // Not earlier: getting the keyboard puts the cursor at the end.
+                let selected = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(renaming.select));
+                let mut state = egui::TextEdit::load_state(ctx, field.id).unwrap_or_default();
+                state.cursor.set_char_range(Some(selected));
+                state.store(ctx, field.id);
+                ctx.request_repaint();
+            }
+            if !renaming.started || enter && !usable {
+                field.request_focus();
+            }
+            ui.horizontal(|ui| {
+                let button = ui.add_enabled(usable, egui::Button::new(tr("Rename", "이름 바꾸기")));
+                rename = usable && (enter || button.clicked());
+                close = ui.button(tr("Cancel", "취소")).clicked();
+            });
+        });
+        if !(rename || close || modal.should_close()) {
+            return;
+        }
+        if let Some(Renaming { path, name, .. }) = self.renaming.take()
+            && rename
+            && let Err(e) = self.shell_in_background(ctx, move || actions::rename(&fs_path(&path), &name))
+        {
+            self.set_status(trf!("Failed: {e}", "실패: {e}"));
         }
     }
 
@@ -1536,12 +1726,15 @@ impl SomethingApp {
         let mut nav: isize = 0;
         let mut jump: Option<bool> = None; // Some(true) = end, Some(false) = start
         let mut action = None;
-        let (mut f1, mut f2, mut f5, mut find, mut save) = (false, false, false, false, false);
+        let (mut f1, mut f3, mut f5, mut find, mut save) = (false, false, false, false, false);
         let page = self.visible_rows.max(1) as isize;
+        let shift = ctx.input(|i| i.modifiers.shift);
+        #[cfg(windows)]
+        let in_text = ctx.text_edit_focused();
 
         ctx.input_mut(|i| {
             f1 = take_plain_key(i, Key::F1);
-            f2 = take_plain_key(i, Key::F2);
+            f3 = take_plain_key(i, Key::F3);
             f5 = take_plain_key(i, Key::F5);
             find = i.consume_key(Modifiers::COMMAND, Key::F);
             save = i.consume_key(Modifiers::COMMAND, Key::S);
@@ -1579,13 +1772,23 @@ impl SomethingApp {
             } else if take_plain_key(i, Key::F4) {
                 action = Some(RowAction::EditInline);
             }
+            #[cfg(windows)]
+            if take_plain_key(i, Key::F2) {
+                action = Some(RowAction::Rename);
+            } else if !in_text {
+                // In the search box, Del is for its text. Held down, it does not go on deleting.
+                let del = |e: &egui::Event| matches!(e, egui::Event::Key { key: Key::Delete, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none());
+                if i.events.iter().any(del) {
+                    action = Some(RowAction::Delete);
+                }
+            }
         });
 
         if f1 {
             self.show_help = !self.show_help;
         }
         // Hiding the pane mid-edit would take Save and Discard away with it.
-        if f2 && !self.pane_locked() {
+        if f3 && !self.pane_locked() {
             self.show_preview = !self.show_preview;
             self.load_preview();
         }
@@ -1617,13 +1820,13 @@ impl SomethingApp {
                     Some(r) => (r as isize + nav).clamp(0, len as isize - 1) as usize,
                     None => 0,
                 };
-                self.request_select(target);
+                if shift { self.select_to(target) } else { self.request_select(target) }
             }
-            match jump {
-                Some(true) => self.request_select(len - 1),
-                Some(false) => self.request_select(0),
-                None => {}
+            if let Some(end) = jump {
+                let target = if end { len - 1 } else { 0 };
+                if shift { self.select_to(target) } else { self.request_select(target) }
             }
+            self.to_results |= nav != 0 || jump.is_some();
         }
         action
     }
@@ -1693,7 +1896,7 @@ impl SomethingApp {
                 }
             });
             ui.menu_button(tr("View", "보기"), |ui| {
-                let item = egui::Button::selectable(self.show_preview, tr("Preview pane", "미리 보기 창")).shortcut_text("F2");
+                let item = egui::Button::selectable(self.show_preview, tr("Preview pane", "미리 보기 창")).shortcut_text("F3");
                 if ui.add_enabled(!self.pane_locked(), item).clicked() {
                     self.show_preview = !self.show_preview;
                     self.load_preview();
@@ -1740,9 +1943,17 @@ impl SomethingApp {
                     .font(egui::TextStyle::Body)
                     .align(egui::Align2::LEFT_CENTER),
             );
+            // Now that the search box has taken the typing of this pass.
+            let to_results = std::mem::take(&mut self.to_results);
             if self.focus_search {
                 resp.request_focus();
                 self.focus_search = false;
+            } else if to_results {
+                ui.memory_mut(|m| {
+                    if let Some(id) = m.focused() {
+                        m.surrender_focus(id);
+                    }
+                });
             }
             if resp.changed() {
                 changed = true;
@@ -1835,7 +2046,7 @@ impl SomethingApp {
         let row_height = ((ui.text_style_height(&egui::TextStyle::Body) + 6.0) * pixels).ceil() / pixels;
         self.visible_rows = ((ui.available_height() - 24.0) / row_height).max(1.0) as usize;
         let mut clicked: Option<usize> = None;
-        let mut double_clicked = false;
+        let (mut double_clicked, mut right_click) = (false, false);
         let mut row_menu = self.row_menu.take();
         let mut menu_action: Option<(usize, RowAction)> = None;
         let mut header_click: Option<SortKey> = None;
@@ -1899,7 +2110,7 @@ impl SomethingApp {
                     let hit = self.hits[i];
                     let v = self.shown.volume(hit.vol);
                     let e = *v.entry(hit.idx);
-                    row.set_selected(self.selected_row == Some(i));
+                    row.set_selected(self.is_selected(i));
                     let dim = e.attrs & (ATTR_HIDDEN | ATTR_SYSTEM) != 0;
 
                     row.col(|ui| {
@@ -1935,6 +2146,7 @@ impl SomethingApp {
                         double_clicked = true;
                     }
                     if resp.secondary_clicked() {
+                        right_click = true;
                         row_menu = Some(RowMenu { item: Item::of(&self.shown, hit), is_dir: e.is_dir() });
                     }
                     resp.context_menu(|ui| {
@@ -1973,10 +2185,17 @@ impl SomethingApp {
         }
         if let Some(row) = clicked {
             let item = Item::of(&self.shown, self.hits[row]);
-            self.request_select(row);
+            let held = ctx.input(|i| i.modifiers);
+            if right_click || !(held.shift || held.command) {
+                self.request_select(row);
+            } else if held.shift {
+                self.select_to(row);
+            } else {
+                self.select_also(row);
+            }
             self.scroll_to_selected = false;
             // A live update between the two clicks can put another item under the pointer.
-            if double_clicked && self.selected_row == clicked && self.last_clicked.as_ref() == Some(&item) {
+            if double_clicked && self.several.is_empty() && self.selected_row == clicked && self.last_clicked.as_ref() == Some(&item) {
                 self.run_action(RowAction::Open, ctx);
             }
             self.last_clicked = Some(item);
@@ -2664,7 +2883,13 @@ impl SomethingApp {
                         ("Ctrl+F", tr("focus the search box and select its text", "검색창으로 이동하고 검색어 선택")),
                         ("Esc", tr("close the window", "창 닫기")),
                         ("Tab", tr("switch between the search box and the results", "검색창과 결과 사이 이동")),
-                        ("F2", tr("toggle the preview pane", "미리 보기 창 켜기/끄기")),
+                        (tr("Shift+⬆ ⬇ / click", "Shift+⬆ ⬇ / 클릭"), tr("select several in a row", "이어진 여러 개 선택")),
+                        (tr("Ctrl+click", "Ctrl+클릭"), tr("add to the selection or take out", "선택에 더하거나 빼기")),
+                        #[cfg(windows)]
+                        ("Del", tr("delete the selected results", "선택한 결과 삭제")),
+                        #[cfg(windows)]
+                        ("F2", tr("rename", "이름 바꾸기")),
+                        ("F3", tr("toggle the preview pane", "미리 보기 창 켜기/끄기")),
                         ("F5", tr("re-index all drives", "모든 드라이브 다시 인덱싱")),
                     ];
                     egui::Grid::new("keys").striped(true).num_columns(2).show(ui, |ui| {
@@ -2948,8 +3173,10 @@ impl eframe::App for SomethingApp {
         if cfg!(target_os = "macos") && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Q)) {
             self.quit(&ctx);
         }
-        let key_action =
-            if self.pending.is_none() && self.editor_confirm.is_none() && !self.close_notice { self.handle_keys(&ctx) } else { None };
+        let asking = self.pending.is_some() || self.editor_confirm.is_some() || self.close_notice;
+        #[cfg(windows)]
+        let asking = asking || self.renaming.is_some();
+        let key_action = if asking { None } else { self.handle_keys(&ctx) };
         self.poll();
         if self.indexer.is_busy() {
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -2979,6 +3206,8 @@ impl eframe::App for SomethingApp {
         self.unsaved_modal(&ctx);
         self.editor_confirm_modal(&ctx);
         self.close_notice_modal(&ctx);
+        #[cfg(windows)]
+        self.rename_modal(&ctx);
         self.was_typing_in = typing_in(&ctx);
         #[cfg(windows)]
         if std::mem::take(&mut self.start_hidden) {
@@ -3536,6 +3765,111 @@ mod tests {
         app.editor = "code -n".into();
         assert!(position(&mut app, "code -n").is_some());
         assert_eq!(app.editor, "code -n");
+    }
+
+    /// The names of the selected results, as the list highlights them.
+    fn highlighted(app: &SomethingApp) -> Vec<&str> {
+        let name = |row: usize| app.shown.volume(app.hits[row].vol).name(app.hits[row].idx);
+        (0..app.hits.len()).filter(|&row| app.is_selected(row)).map(name).collect()
+    }
+
+    /// Presses and releases a key in the main window's search box and results.
+    fn hit_key(app: &mut SomethingApp, ctx: &egui::Context, key: Key, modifiers: Modifiers) -> Option<RowAction> {
+        let mut action = None;
+        for pressed in [true, false] {
+            let event = egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+            let events = vec![egui::Event::ModifiersChanged(modifiers), event];
+            let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                action = action.take().or(app.handle_keys(ctx));
+                app.search_bar(ui);
+            });
+            output.textures_delta.clear();
+        }
+        action
+    }
+
+    #[test]
+    fn the_down_key_moves_the_keyboard_into_the_results() {
+        let mut app = app_showing(&["a1.txt", "a2.txt", "a3.txt"], "a");
+        let ctx = egui::Context::default();
+        app.focus_search = true;
+        hit_key(&mut app, &ctx, Key::F9, Modifiers::NONE);
+        assert_eq!(focused(&ctx), Some(egui::Id::unique(SEARCH_BOX_ID)));
+        assert!(hit_key(&mut app, &ctx, Key::Delete, Modifiers::NONE).is_none(), "that is for the text");
+
+        hit_key(&mut app, &ctx, Key::ArrowDown, Modifiers::NONE);
+        assert_eq!((focused(&ctx), highlighted(&app)), (None, vec!["a1.txt"]));
+        hit_key(&mut app, &ctx, Key::ArrowDown, Modifiers::SHIFT);
+        assert_eq!(highlighted(&app), ["a1.txt", "a2.txt"]);
+        #[cfg(windows)]
+        {
+            assert!(matches!(hit_key(&mut app, &ctx, Key::Delete, Modifiers::NONE), Some(RowAction::Delete)));
+            assert!(matches!(hit_key(&mut app, &ctx, Key::F2, Modifiers::NONE), Some(RowAction::Rename)));
+        }
+        let shown = app.show_preview;
+        hit_key(&mut app, &ctx, Key::F3, Modifiers::NONE);
+        assert_ne!(app.show_preview, shown);
+    }
+
+    #[test]
+    fn shift_and_ctrl_select_several_results() {
+        let mut app = app_showing(&["a1.txt", "a2.txt", "a3.txt", "a4.txt"], "a");
+        app.request_select(1);
+        app.select_to(3);
+        assert_eq!(highlighted(&app), ["a2.txt", "a3.txt", "a4.txt"]);
+        app.select_to(0);
+        assert_eq!(highlighted(&app), ["a1.txt", "a2.txt"], "from the same start");
+        app.select_also(3);
+        assert_eq!(highlighted(&app), ["a1.txt", "a2.txt", "a4.txt"]);
+        app.select_also(3);
+        assert_eq!((highlighted(&app), selected_name(&app)), (vec!["a1.txt", "a2.txt"], Some("a1.txt")));
+        app.select_also(0);
+        app.select_also(1);
+        assert_eq!(highlighted(&app), ["a2.txt"], "the last one stays");
+        app.request_select(2);
+        assert_eq!(highlighted(&app), ["a3.txt"]);
+    }
+
+    /// Nothing the user does not see selected may be deleted.
+    #[cfg(windows)]
+    #[test]
+    fn only_selected_results_still_shown_are_deleted() {
+        let mut app = app_showing(&["a1.txt", "a2.txt", "a3.txt", "b1.txt"], "a");
+        app.request_select(1);
+        assert_eq!(app.paths_to_delete(), [r"C:\a2.txt"]);
+        app.request_select(0);
+        app.select_to(2);
+        app.request_select(0);
+        app.select_also(2);
+        app.select_also(1);
+        update_index(&mut app, &["a0.txt", "a2.txt", "a3.txt", "b1.txt"]);
+        assert_eq!(app.paths_to_delete(), [r"C:\a2.txt", r"C:\a3.txt"]);
+        app.query = "a3".into();
+        search(&mut app);
+        assert!(app.paths_to_delete().len() <= 1, "another query");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_new_name_is_typed_over_the_old_one_but_not_the_extension() {
+        let mut app = app_showing(&["old.name.txt"], "");
+        let ctx = egui::Context::default();
+        app.request_select(0);
+        app.run_action(RowAction::Rename, &ctx);
+        let pass = |app: &mut SomethingApp, events| {
+            let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |_| app.rename_modal(&ctx));
+            output.textures_delta.clear();
+        };
+        for events in [vec![], vec![], vec![], vec![egui::Event::Text("보고서".into())]] {
+            pass(&mut app, events);
+        }
+        assert_eq!(app.renaming.as_ref().map(|r| r.name.as_str()), Some("보고서.txt"));
+        pass(&mut app, press(Key::Escape).events);
+        assert!(app.renaming.is_none());
+        for name in ["", "a/b", "a\\b", "a:b", "a?", "a.", "a ", "nul"] {
+            assert!(!usable_name(name), "{name:?}");
+        }
+        assert!(usable_name("보고서 (1).txt"));
     }
 
     #[test]
