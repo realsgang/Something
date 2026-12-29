@@ -25,6 +25,9 @@ All notable changes to this project are documented here. The format follows
   environment variable `ANYTHING_EDITOR` is now `SOMETHING_EDITOR`. Entries for 0.2.0 and earlier
   describe Anything.
 
+- A click anywhere in a column header sorts by that column, not only one on its text. The Size
+  header is right-aligned like the sizes below it.
+
 ### Fixed
 
 - Korean, Japanese, Chinese and other characters that the bundled fonts lack no longer show as

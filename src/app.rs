@@ -1576,16 +1576,24 @@ impl SomethingApp {
                     (SortKey::Size, tr("Size", "크기")),
                     (SortKey::Modified, tr("Date Modified", "수정한 날짜")),
                 ] {
-                    header.col(|ui| {
-                        let arrow = match (sort.key == key, sort.descending) {
-                            (true, false) => " ⏶",
-                            (true, true) => " ⏷",
-                            _ => "",
-                        };
-                        if ui.add(egui::Button::new(RichText::new(format!("{title}{arrow}")).strong()).frame(false)).clicked() {
-                            header_click = Some(key);
+                    let arrow = match (sort.key == key, sort.descending) {
+                        (true, false) => "⏶",
+                        (true, true) => "⏷",
+                        _ => "",
+                    };
+                    // The whole cell sorts, not only its text.
+                    let (_, cell) = header.col(|ui| {
+                        let label = |text: String| egui::Label::new(RichText::new(text).strong()).selectable(false);
+                        if key == SortKey::Size {
+                            // Above the numbers, which are right-aligned too.
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.add(label(format!("{arrow} {title}"))));
+                        } else {
+                            ui.add(label(format!("{title} {arrow}")));
                         }
                     });
+                    if cell.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        header_click = Some(key);
+                    }
                 }
             })
             .body(|body| {
@@ -2818,6 +2826,33 @@ mod tests {
         let own = SearchOptions { regex: true, ..Default::default() };
         let chosen = SearchOptions { match_path: true, ..Default::default() };
         assert_eq!(options_to_save(chosen, Some(own)), chosen);
+    }
+
+    /// Moves the mouse to `pos` and clicks there, on a 1200 x 800 screen showing only `add`.
+    fn click(ctx: &egui::Context, pos: egui::Pos2, mut add: impl FnMut(&mut egui::Ui)) {
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        for events in [vec![], vec![egui::Event::PointerMoved(pos)], vec![button(true)], vec![button(false)]] {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0)));
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, &mut add);
+            output.textures_delta.clear();
+        }
+    }
+
+    /// Only the text of a header used to sort.
+    #[test]
+    fn a_click_beside_the_text_of_a_column_header_sorts() {
+        let mut app = app_showing(&["a1.txt", "a2.txt"], "a");
+        let ctx = egui::Context::default();
+        for (x, key, descending) in [
+            (250.0, SortKey::Name, true),
+            (650.0, SortKey::Path, false),
+            (725.0, SortKey::Size, true),
+            (725.0, SortKey::Size, false),
+            (1100.0, SortKey::Modified, true),
+        ] {
+            click(&ctx, egui::pos2(x, 14.0), |ui| app.results_table(ui, &ctx));
+            assert_eq!((app.sort.key, app.sort.descending), (key, descending), "click at {x}");
+        }
     }
 
     fn tab() -> egui::RawInput {
