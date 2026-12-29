@@ -1,7 +1,9 @@
 # Agent Guidelines
 
 ## Git workflow
-- Work directly on `main`; push every change to `main`.
+- Commit and push only when the user explicitly asks for it. Otherwise leave finished changes
+  uncommitted and say so.
+- Work directly on `main`; when asked to push, push to `main`.
 - One commit per fix or feature — never bundle unrelated changes.
 - Write clear commit messages describing the fix or feature.
 
