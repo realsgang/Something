@@ -1,5 +1,7 @@
 //! Preview pane content and in-place text editing.
 
+use crate::i18n::tr;
+use crate::trf;
 use std::collections::BinaryHeap;
 use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -78,11 +80,11 @@ impl Conflict {
     /// What happened, and what Overwrite would do about it (MIN-04).
     pub fn describe(self) -> &'static str {
         match self {
-            Conflict::Changed => "This file was changed on disk since you opened it. Overwrite replaces those changes.",
+            Conflict::Changed => tr("This file was changed on disk since you opened it. Overwrite replaces those changes.", "파일을 연 뒤에 디스크에서 내용이 바뀌었습니다. 덮어쓰면 그 변경 내용이 사라집니다."),
             Conflict::Replaced => {
-                "A different file has replaced this one on disk since you opened it. Overwrite writes into that file."
+                tr("A different file has replaced this one on disk since you opened it. Overwrite writes into that file.", "파일을 연 뒤에 디스크에서 다른 파일로 교체되었습니다. 덮어쓰면 그 파일에 저장됩니다.")
             }
-            Conflict::Deleted => "This file was deleted on disk since you opened it. Overwrite creates it again.",
+            Conflict::Deleted => tr("This file was deleted on disk since you opened it. Overwrite creates it again.", "파일을 연 뒤에 디스크에서 삭제되었습니다. 덮어쓰면 파일을 다시 만듭니다."),
         }
     }
 }
@@ -273,23 +275,23 @@ impl Preview {
         let meta = match fs::metadata(path) {
             Ok(m) => m,
             Err(e) => {
-                p.not_editable = Some("file not readable".into());
-                p.content = Content::Message(format!("Cannot read file: {e}"));
+                p.not_editable = Some(tr("file not readable", "파일을 읽을 수 없음").into());
+                p.content = Content::Message(trf!("Cannot read file: {e}", "파일을 읽을 수 없습니다: {e}"));
                 return p;
             }
         };
         // Check before reading content, enumerating folders, or handing images to egui.
         // Cloud placeholders must not be downloaded just because a row was selected.
         if is_cloud_placeholder(&meta) {
-            p.not_editable = Some("not available locally".into());
+            p.not_editable = Some(tr("not available locally", "이 컴퓨터에 없음").into());
             p.content = Content::Message(
-                "Not fully available on this device. Preview skipped to avoid a cloud download. Download it in your sync app, then select another result and return.".into(),
+                tr("Not fully available on this device. Preview skipped to avoid a cloud download. Download it in your sync app, then select another result and return.", "이 컴퓨터에 전부 내려받지 않은 파일입니다. 클라우드에서 자동으로 내려받지 않도록 미리 보기를 건너뛰었습니다. 동기화 앱에서 내려받은 뒤 다른 결과를 선택했다가 돌아오세요.").into(),
             );
             return p;
         }
         if !has_room(TEXT_ROOM) {
-            p.not_editable = Some(NO_MEMORY.into());
-            p.content = Content::Message("Not enough memory for a preview.".into());
+            p.not_editable = Some(tr(NO_MEMORY, "메모리가 부족함").into());
+            p.content = Content::Message(tr("Not enough memory for a preview.", "미리 보기에 필요한 메모리가 부족합니다.").into());
             return p;
         }
         p.content = if is_dir { load_dir(path, stale) } else { p.load_file(&meta) };
@@ -321,26 +323,26 @@ impl Preview {
     /// version match. The read itself stops past [`EDIT_MAX_BYTES`], even if the file grew
     /// since it was previewed. Errors are reasons for [`Preview::not_editable`].
     fn read_full(&mut self) -> Result<String, String> {
-        let file = fs::File::open(&self.path).map_err(|e| format!("file not readable ({e})"))?;
-        let meta = file.metadata().map_err(|e| format!("file not readable ({e})"))?;
+        let file = fs::File::open(&self.path).map_err(|e| trf!("file not readable ({e})", "파일을 읽을 수 없음 ({e})"))?;
+        let meta = file.metadata().map_err(|e| trf!("file not readable ({e})", "파일을 읽을 수 없음 ({e})"))?;
         if !meta.is_file() {
-            return Err("not a regular file".into());
+            return Err(tr("not a regular file", "일반 파일이 아님").into());
         }
         if is_cloud_placeholder(&meta) {
-            return Err("not available locally".into());
+            return Err(tr("not available locally", "이 컴퓨터에 없음").into());
         }
         if !has_room(TEXT_ROOM) {
-            return Err(NO_MEMORY.into());
+            return Err(tr(NO_MEMORY, "메모리가 부족함").into());
         }
         let mut bytes = Vec::new();
-        (&file).take(EDIT_MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|e| format!("file not readable ({e})"))?;
+        (&file).take(EDIT_MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|e| trf!("file not readable ({e})", "파일을 읽을 수 없음 ({e})"))?;
         if bytes.len() as u64 > EDIT_MAX_BYTES {
             return Err(too_large_to_edit());
         }
-        let version = FileVersion::of(&file, &bytes).map_err(|e| format!("file not readable ({e})"))?;
+        let version = FileVersion::of(&file, &bytes).map_err(|e| trf!("file not readable ({e})", "파일을 읽을 수 없음 ({e})"))?;
         let (text, valid) = self.decode(&bytes, false);
         if !valid {
-            return Err("not UTF-8 text".into());
+            return Err(tr("not UTF-8 text", "UTF-8 텍스트가 아님").into());
         }
         self.loaded = Some(version);
         Ok(text)
@@ -349,15 +351,15 @@ impl Preview {
     fn load_file(&mut self, meta: &fs::Metadata) -> Content {
         // FIFOs, sockets and device nodes: opening one can block the preview thread forever.
         if !meta.is_file() {
-            self.not_editable = Some("not a regular file".into());
-            return Content::Message("Not a regular file. Preview skipped.".into());
+            self.not_editable = Some(tr("not a regular file", "일반 파일이 아님").into());
+            return Content::Message(tr("Not a regular file. Preview skipped.", "일반 파일이 아니어서 미리 보기를 건너뛰었습니다.").into());
         }
         let ext = self.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         if IMAGE_EXTENSIONS.contains(&ext.as_str()) {
-            self.not_editable = Some("image".into());
+            self.not_editable = Some(tr("image", "이미지").into());
             return match catch_decoder_panic(|| load_image(&self.path)) {
                 Ok(pixels) => Content::Image(ImagePreview { pixels: Some(pixels), texture: None }),
-                Err(e) => Content::Message(format!("Cannot show image: {e}")),
+                Err(e) => Content::Message(trf!("Cannot show image: {e}", "이미지를 표시할 수 없습니다: {e}")),
             };
         }
 
@@ -366,12 +368,12 @@ impl Preview {
         let file = match fs::File::open(&self.path).and_then(|f| (&f).take(PREVIEW_BYTES as u64 + 1).read_to_end(&mut buf).map(|_| f)) {
             Ok(f) => f,
             Err(e) => {
-                self.not_editable = Some("file not readable".into());
-                return Content::Message(format!("Cannot read file: {e}"));
+                self.not_editable = Some(tr("file not readable", "파일을 읽을 수 없음").into());
+                return Content::Message(trf!("Cannot read file: {e}", "파일을 읽을 수 없습니다: {e}"));
             }
         };
         if buf.iter().take(8192).any(|&b| b == 0) {
-            self.not_editable = Some("binary file".into());
+            self.not_editable = Some(tr("binary file", "바이너리 파일").into());
             return Content::Binary(hex_dump(&buf[..buf.len().min(4096)]));
         }
 
@@ -385,7 +387,7 @@ impl Preview {
         }
         let (text, valid) = self.decode(&buf, truncated);
         if !valid {
-            self.not_editable = Some("not UTF-8 text".into());
+            self.not_editable = Some(tr("not UTF-8 text", "UTF-8 텍스트가 아님").into());
         }
         Content::Text { text, truncated }
     }
@@ -426,14 +428,14 @@ impl Preview {
             return Ok(());
         }
         if let Some(reason) = &self.not_editable {
-            return Err(format!("Cannot edit inline: {reason}"));
+            return Err(trf!("Cannot edit inline: {reason}", "여기서 편집할 수 없습니다: {reason}"));
         }
         let Content::Text { text, truncated } = &self.content else {
-            return Err("Only text files can be edited inline".into());
+            return Err(tr("Only text files can be edited inline", "텍스트 파일만 여기서 편집할 수 있습니다").into());
         };
         self.buffer = if *truncated {
             // Never read here on the UI thread: `load_for_edit` reads it on the preview thread.
-            self.edit_text.take().ok_or("The whole file has not been read for editing yet")?
+            self.edit_text.take().ok_or(tr("The whole file has not been read for editing yet", "편집할 파일을 아직 다 읽지 못했습니다"))?
         } else {
             text.clone()
         };
@@ -495,7 +497,7 @@ impl Preview {
     /// Applies a finished save. Edits made while it ran keep the buffer dirty.
     pub fn finish_save(&mut self, done: SaveDone) -> Result<(), SaveError> {
         if done.path != self.path {
-            return Err(SaveError::Io("another item was opened while saving".into()));
+            return Err(SaveError::Io(tr("another item was opened while saving", "저장하는 동안 다른 항목이 열렸습니다").into()));
         }
         match done.result {
             Ok(version) => {
@@ -674,7 +676,7 @@ fn load_image(path: &Path) -> Result<egui::ColorImage, String> {
     let mut bytes = Vec::new();
     (&file).take(IMAGE_MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > IMAGE_MAX_BYTES {
-        return Err(format!("larger than {} MB", IMAGE_MAX_BYTES / (1024 * 1024)));
+        return Err(trf!("larger than {} MB", "{}MB보다 큼", IMAGE_MAX_BYTES / (1024 * 1024)));
     }
     let mut reader = image::ImageReader::new(io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
@@ -687,7 +689,7 @@ fn load_image(path: &Path) -> Result<egui::ColorImage, String> {
     limits.reserve(decoder.total_bytes()).map_err(|e| e.to_string())?;
     decoder.set_limits(limits).map_err(|e| e.to_string())?;
     if !has_image_room(decoder.total_bytes()) {
-        return Err(NO_MEMORY.into());
+        return Err(tr(NO_MEMORY, "메모리가 부족함").into());
     }
     // Something else can take the memory first: the decoder then waits for more.
     patiently(|| {
@@ -718,7 +720,7 @@ fn has_image_room(total: u64) -> bool {
 /// no preview would load again. This relies on panics unwinding (no `panic = "abort"`).
 fn catch_decoder_panic<T>(decode: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(decode))
-        .unwrap_or_else(|_| Err("the image decoder failed on this file".into()))
+        .unwrap_or_else(|_| Err(tr("the image decoder failed on this file", "이 이미지를 해석하지 못했습니다").into()))
 }
 
 /// Offline, recall-on-open or recall-on-access files (cloud and HSM placeholders) would be
@@ -828,7 +830,7 @@ fn write_in_place(file: &mut fs::File, new: &[u8], backup_dir: &Path) -> io::Res
             let _ = fs::remove_file(&backup);
             Err(e)
         }
-        Err(e) => Err(io::Error::new(e.kind(), format!("{e} (the original is saved as {})", backup.display()))),
+        Err(e) => Err(io::Error::new(e.kind(), trf!("{e} (the original is saved as {})", "{e} (원본은 {}에 저장되어 있습니다)", backup.display()))),
     }
 }
 
@@ -885,7 +887,7 @@ fn overwrite(file: &mut fs::File, bytes: &[u8]) -> io::Result<()> {
 
 /// Why a file over [`EDIT_MAX_BYTES`] is not edited inline.
 fn too_large_to_edit() -> String {
-    format!("larger than {} MB; use the external editor (Ctrl+E)", EDIT_MAX_BYTES / (1024 * 1024))
+    trf!("larger than {} MB; use the external editor (Ctrl+E)", "{}MB보다 큼. 외부 편집기(Ctrl+E)를 사용하세요", EDIT_MAX_BYTES / (1024 * 1024))
 }
 
 fn truncate_at_char(s: &str, max: usize) -> String {
@@ -903,14 +905,14 @@ fn truncate_at_char(s: &str, max: usize) -> String {
 fn load_dir(path: &Path, stale: &dyn Fn() -> bool) -> Content {
     let rd = match fs::read_dir(path) {
         Ok(rd) => rd,
-        Err(e) => return Content::Message(format!("Cannot read folder: {e}")),
+        Err(e) => return Content::Message(trf!("Cannot read folder: {e}", "폴더를 읽을 수 없습니다: {e}")),
     };
     // (not a folder, lowercase name, name): ascending order is display order.
     let mut top: BinaryHeap<(bool, String, String)> = BinaryHeap::with_capacity(DIR_LIMIT + 1);
     let mut total = 0usize;
     for entry in rd.flatten() {
         if total.is_multiple_of(1024) && stale() {
-            return Content::Message("Preview cancelled".into());
+            return Content::Message(tr("Preview cancelled", "미리 보기 취소됨").into());
         }
         total += 1;
         let name = entry.file_name().to_string_lossy().into_owned();

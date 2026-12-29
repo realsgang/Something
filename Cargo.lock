@@ -2911,6 +2911,7 @@ dependencies = [
  "objc2 0.6.5",
  "raw-window-handle",
  "regex",
+ "sys-locale",
  "unicode-normalization",
  "windows-sys 0.101.0",
  "winit",

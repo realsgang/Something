@@ -26,12 +26,15 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 memchr = "2.8"
 raw-window-handle = "0.6"
 regex = "1.11"
+# The language of the operating system, for the interface.
+sys-locale = "0.3"
 unicode-normalization = "0.1.25"
 
 # The Win32 calls are made on Windows only.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Storage_FileSystem",

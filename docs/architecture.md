@@ -13,6 +13,8 @@
 | `src/indexer.rs` | Drive discovery and background (re)indexing per drive |
 | `src/memory.rs` | Running out of memory without ending the process: allocations that report it, and the global allocator with its reserve |
 | `src/search.rs` | Query language, parallel filtering, cross-drive merge, background searcher |
+| `src/i18n.rs` | The language of the interface; `tr` and `trf!` take the English and the Korean text side by side |
+| `src/autostart.rs` | Starting with Windows (the user's `Run` registry key), and keeping the first frame off the screen then |
 | `src/hangul.rs` | Patterns for Korean text: initial consonants and syllables still being typed |
 | `src/quick_bar.rs` | The quick search bar: its window, its own searcher, launcher-style ranking of the hits |
 | `src/hotkey.rs` | Hotkey parsing; the background thread with the global hotkey and the tray icon |
@@ -396,6 +398,11 @@ another window by then. The next `Background`'s thread waits instead (up to a se
 thread) until the old one has unregistered the hotkey, before registering it, so turning quick
 search off and on again does not find the hotkey taken. `main` waits the same way for the last
 thread to remove its tray icon, after the window has closed.
+
+Started at sign-in (`--background`), the window must stay hidden, yet the bar only exists once the
+main window has drawn a frame, and `eframe` shows the window after that frame. So the window is
+cloaked (`DWMWA_CLOAK`) when it is created, hidden at the end of its first pass, and uncloaked once
+it is hidden or asked for.
 
 Key presses are read before the text box takes the frame's typing but run after it (`read_keys`,
 then `run`), so a key pressed in the same frame as a character sees the new query. A click on a row

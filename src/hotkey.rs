@@ -8,6 +8,8 @@
 // The hotkey and tray icon exist on Windows only; elsewhere this is the parser and a stub.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+use crate::i18n::tr;
+use crate::trf;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -75,14 +77,14 @@ impl Hotkey {
             if let Some(m) = modifier {
                 modifiers |= m;
             } else if key.is_some() {
-                return Err(format!("“{text}” names more than one key"));
+                return Err(trf!("“{text}” names more than one key", "“{text}”에 키가 두 개 이상 있습니다"));
             } else {
-                key = Some(key_from_name(part).ok_or_else(|| format!("Unknown key “{part}”"))?);
+                key = Some(key_from_name(part).ok_or_else(|| trf!("Unknown key “{part}”", "알 수 없는 키 “{part}”"))?);
             }
         }
-        let key = key.ok_or_else(|| format!("“{text}” does not name a key"))?;
+        let key = key.ok_or_else(|| trf!("“{text}” does not name a key", "“{text}”에 키가 없습니다"))?;
         if modifiers & !MOD_SHIFT == 0 && !is_function_key(key) {
-            return Err("Add Ctrl, Alt or Win (only F1–F24 work without one)".into());
+            return Err(tr("Add Ctrl, Alt or Win (only F1–F24 work without one)", "Ctrl, Alt, Win 중 하나를 함께 쓰세요 (F1–F24만 단독으로 쓸 수 있음)").into());
         }
         Ok(Hotkey { modifiers, key })
     }
@@ -187,7 +189,7 @@ mod stub {
         pub fn set_hotkey(&self, _hotkey: Hotkey) {}
     }
 
-    pub fn defer_to_running_instance() -> bool {
+    pub fn defer_to_running_instance(_show: bool) -> bool {
         false
     }
 
@@ -205,7 +207,9 @@ mod stub {
 #[cfg(windows)]
 mod platform {
     use super::{BarSignals, Event, Hotkey};
+    use crate::i18n::tr;
     use crate::quick_bar;
+    use crate::trf;
     use crossbeam_channel::{Receiver, Sender, unbounded};
     use eframe::egui;
     use std::cell::{Cell, RefCell};
@@ -351,7 +355,7 @@ mod platform {
             let result = if registered {
                 Ok(())
             } else {
-                Err(format!("{hotkey} is not available: {}", io::Error::last_os_error()))
+                Err(trf!("{hotkey} is not available: {}", "{hotkey} 단축키를 사용할 수 없습니다: {}", io::Error::last_os_error()))
             };
             self.send(Event::HotkeyRegistered(result));
         }
@@ -525,7 +529,7 @@ mod platform {
     }
 
     fn tray_menu(hwnd: HWND, (x, y): (i32, i32)) {
-        let items = [(MENU_OPEN, "Open Something"), (MENU_SEARCH, "Quick search"), (MENU_EXIT, "Exit")];
+        let items = [(MENU_OPEN, tr("Open Something", "Something 열기")), (MENU_SEARCH, tr("Quick search", "빠른 검색")), (MENU_EXIT, tr("Exit", "종료"))];
         // SAFETY: the strings outlive the calls that read them. Taking the foreground first is what
         // Windows requires for the menu to close when the user clicks elsewhere, and the posted
         // message is its documented companion. The menu is destroyed on this thread.
@@ -789,7 +793,8 @@ mod platform {
     }
 
     /// If Something is already running, asks it to show its window and returns `true`. Otherwise a
-    /// second start would quietly load every index a second time.
+    /// second start would quietly load every index a second time. Without `show`, as when Windows
+    /// starts it at sign-in, that window is left as it is.
     ///
     /// The window to ask exists only once the other instance has started up, so each instance
     /// first takes a mutex that tells the next one to wait for that window. When none appears
@@ -797,7 +802,7 @@ mod platform {
     /// exiting frees the mutex, and this one takes over at once.
     ///
     /// For the main thread: it owns the mutex, which is free again when the thread ends.
-    pub fn defer_to_running_instance() -> bool {
+    pub fn defer_to_running_instance(show: bool) -> bool {
         // SAFETY: plain Win32 call.
         let own_pid = unsafe { GetCurrentProcessId() };
         // Paths compare without case, as the file system does: a shortcut and a command line
@@ -806,7 +811,7 @@ mod platform {
         let mutex = instance_mutex_name(&own_image);
         let start = Instant::now();
         loop {
-            if activate_instance(own_pid, &own_image) {
+            if activate_instance(own_pid, &own_image, show) {
                 return true;
             }
             if take_instance_mutex(&mutex) || start.elapsed() >= INSTANCE_WAIT {
@@ -850,11 +855,11 @@ mod platform {
     }
 
     /// Asks an instance of `own_image` (a lowercase path) that has its background window to show
-    /// the main window; `false` if there is none.
+    /// the main window (if `show`); `false` if there is none.
     ///
     /// The class name is no secret, so a window of that class only counts if it belongs to a
     /// process running this same executable; anything else would make every start exit at once.
-    fn activate_instance(own_pid: u32, own_image: &str) -> bool {
+    fn activate_instance(own_pid: u32, own_image: &str, show: bool) -> bool {
         let class = wide(CLASS_NAME);
         let mut after: HWND = std::ptr::null_mut();
         loop {
@@ -870,6 +875,9 @@ mod platform {
                 GetWindowThreadProcessId(hwnd, &mut pid);
             }
             if pid != own_pid && process_image(pid).is_some_and(|image| image.to_lowercase() == own_image) {
+                if !show {
+                    return true;
+                }
                 // SAFETY: plain Win32 calls; they fail harmlessly if the window has gone meanwhile.
                 // We were just started by the user, so we may pass the foreground on.
                 return unsafe {

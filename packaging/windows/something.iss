@@ -28,6 +28,8 @@ DisableProgramGroupPage=yes
 ; Fast NTFS indexing starts Something.exe elevated, so a copy that programs without administrator
 ; rights can replace (a per-user install) would let them gain those rights.
 PrivilegesRequired=admin
+; The startup entry below is the current user's in both kinds of install.
+UsedUserAreasWarning=no
 PrivilegesRequiredOverridesAllowed=dialog
 ; An existing install is upgraded where it is, per-user ones included, without asking again.
 UsePreviousPrivileges=yes
@@ -55,6 +57,10 @@ Source: "{#SourceExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
+
+[Registry]
+; Written by the app (Settings > Start with Windows); only removed here.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Something"; Flags: uninsdeletevalue dontcreatekey
 
 [Icons]
 Name: "{autoprograms}\Something"; Filename: "{app}\Something.exe"

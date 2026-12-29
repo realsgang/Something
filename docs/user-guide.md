@@ -1,8 +1,9 @@
 # User guide
 
 Something indexes every file and folder on your fixed drives and finds them as you type,
-like [Everything](https://www.voidtools.com/). Start `Something.exe`; there are no command-line options (Something starts its own NTFS
-helper with an internal one). When it is already running in the notification area, starting the
+like [Everything](https://www.voidtools.com/). Start `Something.exe`. Its one command-line option, `--background`, starts it in the
+notification area without opening the window (Something starts its own NTFS helper with an
+internal one). When it is already running in the notification area, starting the
 same `Something.exe` again shows its window; a copy elsewhere on disk starts on its own. With quick
 search off, a second start opens another window after about 3 seconds.
 
@@ -86,7 +87,8 @@ While quick search is on, Something keeps running in the notification area: clos
 hides it, and the indexes stay in memory. Click the icon or start Something again to bring the
 window back, and right-click the icon or use **File → Exit** to quit. The first time you close the
 window, Something says this once and offers to exit instead.
-Something does not start with Windows by itself, so the hotkey works once you have started it.
+The hotkey works once Something runs; to have it from sign-in on, turn on **Start with Windows** in
+**Settings**.
 
 Change the hotkey or turn all this off in **Settings**. If another program already uses the hotkey,
 Settings says so.
@@ -265,6 +267,14 @@ them to the external editor, since those would act on a different item.
 ## Settings
 
 **File → Settings…**
+
+- **Theme** — light, dark, or whichever the system uses.
+- **Language** — Korean, English, or the language of the system. Rare technical errors are always
+  in English.
+- **Start with Windows** (Windows, off by default) — starts Something in the notification area when
+  you sign in, without opening its window; with quick search off, the window opens. It is an entry
+  for this copy of `Something.exe` among your own startup programs, so Task Manager's **Startup
+  apps** shows it and can turn it off too. After moving the program, turn it on again.
 
 - **External editor** — command line used by Ctrl+E; the file path is appended. While it is the
   default, or empty, Something follows the environment variables named above. The program must

@@ -3,8 +3,10 @@
 
 mod actions;
 mod app;
+mod autostart;
 mod hangul;
 mod hotkey;
+mod i18n;
 mod index;
 mod indexer;
 mod memory;
@@ -25,14 +27,16 @@ fn main() -> eframe::Result {
     memory::refill();
     // The elevated NTFS reader the window starts for fast indexing (see `mft_helper`).
     let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|a| a == mft_helper::HELPER_ARG) {
+    let first = args.next();
+    if first.as_ref().is_some_and(|a| a == mft_helper::HELPER_ARG) {
         let pipe = args.next().unwrap_or_default();
         std::process::exit(mft_helper::run_helper(&pipe));
     }
 
     // Closing the window keeps Something running in the notification area, so starting the same
     // executable again means "show me the window". Also when the first one is only just starting.
-    if hotkey::defer_to_running_instance() {
+    let in_background = first.is_some_and(|a| a == autostart::BACKGROUND_ARG);
+    if hotkey::defer_to_running_instance(!in_background) {
         return Ok(());
     }
 
@@ -65,10 +69,10 @@ fn main() -> eframe::Result {
         eframe::run_native(
             "Something",
             options,
-            Box::new(|cc| {
+            Box::new(move |cc| {
                 #[cfg(windows)]
                 set_taskbar_icon(cc);
-                Ok(Box::new(app::SomethingApp::new(cc)))
+                Ok(Box::new(app::SomethingApp::new(cc, in_background)))
             }),
         )
     });

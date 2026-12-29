@@ -1,5 +1,7 @@
 //! Shell integration: open, reveal, properties, external editor and elevation.
 
+use crate::i18n::tr;
+use crate::trf;
 use std::io;
 use std::path::Path;
 use std::process::Command;
@@ -145,17 +147,17 @@ fn shell_failure(last: io::Error, inst_app: isize) -> Option<io::Error> {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn shell_error(code: isize) -> io::Error {
     let message = match code {
-        0 => "out of memory or resources",
-        2 => "file not found",
-        3 => "path not found",
-        5 => "access denied, or the administrator prompt was cancelled",
-        8 => "not enough memory",
-        11 => "the program is not a valid Windows application",
-        26 => "a sharing violation occurred",
-        27 => "the file association is incomplete or invalid",
-        28..=30 =>"the program did not respond to the request (DDE)",
-        31 => "no application is associated with this kind of file",
-        32 => "a required DLL was not found",
+        0 => tr("out of memory or resources", "메모리나 리소스가 부족합니다"),
+        2 => tr("file not found", "파일을 찾을 수 없습니다"),
+        3 => tr("path not found", "경로를 찾을 수 없습니다"),
+        5 => tr("access denied, or the administrator prompt was cancelled", "접근이 거부되었거나 관리자 권한 요청이 취소되었습니다"),
+        8 => tr("not enough memory", "메모리가 부족합니다"),
+        11 => tr("the program is not a valid Windows application", "올바른 Windows 프로그램이 아닙니다"),
+        26 => tr("a sharing violation occurred", "다른 프로그램이 파일을 사용 중입니다"),
+        27 => tr("the file association is incomplete or invalid", "파일 연결 설정이 잘못되었습니다"),
+        28..=30 =>tr("the program did not respond to the request (DDE)", "프로그램이 요청에 응답하지 않았습니다 (DDE)"),
+        31 => tr("no application is associated with this kind of file", "이 파일 형식에 연결된 프로그램이 없습니다"),
+        32 => tr("a required DLL was not found", "필요한 DLL을 찾을 수 없습니다"),
         _ => return io::Error::other(format!("ShellExecute failed with code {code}")),
     };
     let kind = match code {
@@ -366,7 +368,7 @@ pub const FALLBACK_EDITOR: &str = if cfg!(windows) {
 /// The program `editor` starts. It is resolved once: [`edit_with`] runs exactly this file, so
 /// the program shown for confirmation is the one that runs.
 pub fn editor_program(editor: &str) -> io::Result<std::path::PathBuf> {
-    let program = editor_words(editor).into_iter().next().ok_or_else(|| io::Error::other("no editor is set"))?;
+    let program = editor_words(editor).into_iter().next().ok_or_else(|| io::Error::other(tr("no editor is set", "편집기가 설정되어 있지 않습니다")))?;
     #[cfg(windows)]
     {
         resolve_program(&program)
@@ -491,7 +493,7 @@ fn resolve_program_in(program: &str, path_var: Option<&std::ffi::OsStr>, pathext
         if !Path::new(program).is_absolute() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("editor “{program}” is a relative path; give its full path or a name on PATH"),
+                trf!("editor “{program}” is a relative path; give its full path or a name on PATH", "편집기 “{program}”은(는) 상대 경로입니다. 전체 경로나 PATH에 있는 이름을 입력하세요"),
             ));
         }
         find(PathBuf::from(program))
@@ -505,7 +507,7 @@ fn resolve_program_in(program: &str, path_var: Option<&std::ffi::OsStr>, pathext
             .find_map(|dir| find(dir.join(program)))
     };
     found.ok_or_else(|| {
-        io::Error::new(io::ErrorKind::NotFound, format!("editor “{program}” not found (expected an .exe, .com, .bat or .cmd)"))
+        io::Error::new(io::ErrorKind::NotFound, trf!("editor “{program}” not found (expected an .exe, .com, .bat or .cmd)", "편집기 “{program}”을(를) 찾을 수 없습니다 (.exe, .com, .bat, .cmd 파일이어야 함)"))
     })
 }
 

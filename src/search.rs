@@ -19,6 +19,8 @@
 //! - `path:foo`        force a term to match the full path
 
 use crate::hangul;
+use crate::i18n::tr;
+use crate::trf;
 use crate::index::{Index, SortKey, VolumeIndex, compose, fold_case, thread_count};
 use crate::memory::{OutOfMemory, try_filled, try_push, try_room};
 use crate::util::{
@@ -366,7 +368,7 @@ fn parse_size_cmp(value: &str) -> Result<Cmp, String> {
         return Ok(Cmp::Le(0));
     }
     // Sizes outside 0..i64::MAX bytes are errors; nothing saturates or wraps.
-    let after = |n: i64| n.checked_add(1).ok_or_else(|| "size out of range".to_string());
+    let after = |n: i64| n.checked_add(1).ok_or_else(|| tr("size out of range", "크기가 범위를 벗어났습니다").to_string());
     if let Some((lo, hi)) = v.split_once("..") {
         return Ok(Cmp::Range(parse_bytes(lo)?, after(parse_bytes(hi)?)?));
     }
@@ -389,19 +391,19 @@ fn parse_bytes(s: &str) -> Result<i64, String> {
     let s = s.trim();
     let split = s.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(s.len());
     let (num, unit) = s.split_at(split);
-    let n: f64 = num.parse().map_err(|_| format!("invalid size `{s}`"))?;
+    let n: f64 = num.parse().map_err(|_| trf!("invalid size `{s}`", "잘못된 크기 `{s}`"))?;
     let mult: f64 = match unit.trim() {
         "" | "b" | "bytes" => 1.0,
         "k" | "kb" => 1024.0,
         "m" | "mb" => 1024.0 * 1024.0,
         "g" | "gb" => 1024.0 * 1024.0 * 1024.0,
         "t" | "tb" => 1024f64.powi(4),
-        u => return Err(format!("unknown size unit `{u}` (use kb, mb, gb, tb)")),
+        u => return Err(trf!("unknown size unit `{u}` (use kb, mb, gb, tb)", "알 수 없는 크기 단위 `{u}` (kb, mb, gb, tb 사용)")),
     };
     let bytes = n * mult;
     // `as` would saturate silently; `i64::MAX as f64` already rounds up to 2^63.
     if !bytes.is_finite() || bytes >= i64::MAX as f64 {
-        return Err(format!("size `{s}` out of range"));
+        return Err(trf!("size `{s}` out of range", "크기 `{s}`이(가) 범위를 벗어났습니다"));
     }
     Ok(bytes as i64)
 }
@@ -436,19 +438,19 @@ fn parse_date_cmp(value: &str) -> Result<Cmp, String> {
     // Relative: last N hours/days/weeks/years.
     let split = v.find(|c: char| !c.is_ascii_digit()).unwrap_or(v.len());
     let (num, unit) = v.split_at(split);
-    let n: i64 = num.parse().map_err(|_| format!("invalid date `{value}` (try today, 7d or 2026-01-31)"))?;
+    let n: i64 = num.parse().map_err(|_| trf!("invalid date `{value}` (try today, 7d or 2026-01-31)", "잘못된 날짜 `{value}` (예: today, 7d, 2026-01-31)"))?;
     let secs = match unit {
         "min" | "mins" => 60,
         "h" | "hour" | "hours" => 3600,
         "d" | "day" | "days" => 86_400,
         "w" | "week" | "weeks" => 7 * 86_400,
         "y" | "year" | "years" => 365 * 86_400,
-        _ => return Err(format!("unknown date unit `{unit}` (use min, h, d, w, y)")),
+        _ => return Err(trf!("unknown date unit `{unit}` (use min, h, d, w, y)", "알 수 없는 날짜 단위 `{unit}` (min, h, d, w, y 사용)")),
     };
     let span = n
         .checked_mul(secs)
         .and_then(|s| s.checked_mul(TICKS_PER_SEC))
-        .ok_or_else(|| format!("date interval `{value}` out of range"))?;
+        .ok_or_else(|| trf!("date interval `{value}` out of range", "날짜 범위 `{value}`이(가) 너무 큽니다"))?;
     // A span reaching back before 1601 (FILETIME zero) simply means "any date". The last N
     // hours end now: a file dated in the future is not among them.
     let now = now_filetime();
@@ -456,7 +458,7 @@ fn parse_date_cmp(value: &str) -> Result<Cmp, String> {
 }
 
 fn day(s: &str) -> Result<(i64, u32, u32), String> {
-    parse_date(s.trim()).ok_or_else(|| format!("invalid date `{s}` (use YYYY-MM-DD)"))
+    parse_date(s.trim()).ok_or_else(|| trf!("invalid date `{s}` (use YYYY-MM-DD)", "잘못된 날짜 `{s}` (YYYY-MM-DD 형식 사용)"))
 }
 
 fn midnight((y, m, d): (i64, u32, u32)) -> i64 {
@@ -1040,8 +1042,8 @@ impl Searcher {
                     let (hits, top, error) = match answer {
                         Ok(Ok(answer)) => answer,
                         Ok(Err(Stop::Cancelled)) => continue,
-                        Ok(Err(Stop::OutOfMemory)) => failed("Not enough memory for the results of this search."),
-                        Err(_) => failed("This search failed (an internal error)."),
+                        Ok(Err(Stop::OutOfMemory)) => failed(tr("Not enough memory for the results of this search.", "검색 결과를 담을 메모리가 부족합니다.")),
+                        Err(_) => failed(tr("This search failed (an internal error).", "검색하지 못했습니다 (내부 오류).")),
                     };
                     let mut response = Response {
                         generation,
@@ -1109,7 +1111,7 @@ impl Searcher {
                 select: None,
                 row: None,
                 top: Vec::new(),
-                error: Some("Searching stopped working. Restart Something.".into()),
+                error: Some(tr("Searching stopped working. Restart Something.", "검색이 멈췄습니다. Something을 다시 시작하세요.").into()),
                 elapsed: Duration::ZERO,
             });
         }

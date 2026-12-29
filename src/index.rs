@@ -74,7 +74,7 @@ impl Source {
     pub fn label(self) -> &'static str {
         match self {
             Source::Mft => "NTFS MFT",
-            Source::Walk => "folder scan",
+            Source::Walk => crate::i18n::tr("folder scan", "폴더 검사"),
         }
     }
 }

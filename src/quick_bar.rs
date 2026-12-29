@@ -9,6 +9,8 @@ use crate::actions;
 use crate::app::take_plain_key;
 use crate::hangul;
 use crate::hotkey::{self, BarRequest, BarSignals};
+use crate::i18n::tr;
+use crate::trf;
 use crate::index::{ATTR_HIDDEN, ATTR_SYSTEM, Index, VolumeIndex, fold_case};
 use crate::search::{Hit, SearchOptions, Searcher, Sort};
 use crate::util::{group_digits, win32_alias};
@@ -353,7 +355,7 @@ impl QuickBar {
             // The shell would act on a different item for these, as in the main window (FC-15);
             // elsewhere such names are ordinary.
             _ if cfg!(windows) && win32_alias(&full) => Err(std::io::Error::other(
-                "the name ends in a dot or space or is a device name, so Windows would open a different item",
+                tr("the name ends in a dot or space or is a device name, so Windows would open a different item", "이름이 점이나 공백으로 끝나거나 장치 이름이어서 Windows가 다른 항목을 열게 됩니다"),
             )),
             // The shell can block for seconds (slow share, placeholder, handler load), and this
             // runs on the UI thread, so the launch goes to a worker and the bar closes at once.
@@ -375,7 +377,7 @@ impl QuickBar {
         };
         match result {
             Ok(()) => self.close(),
-            Err(e) => self.error = Some(format!("Failed: {e}")),
+            Err(e) => self.error = Some(trf!("Failed: {e}", "실패: {e}")),
         }
     }
 
@@ -523,7 +525,7 @@ impl QuickBar {
                 ui.centered_and_justified(|ui| {
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut self.query)
-                            .hint_text("Search files, folders and programs…")
+                            .hint_text(tr("Search files, folders and programs…", "파일, 폴더, 프로그램 검색…"))
                             .font(FontId::proportional(20.0))
                             .frame(egui::Frame::NONE)
                             .align(egui::Align2::LEFT_CENTER),
@@ -577,16 +579,16 @@ impl QuickBar {
             return RichText::new(err).small().color(visuals.error_fg_color);
         }
         let text = if !self.rows.is_empty() {
-            format!(
-                "{} results   ·   Enter open   ·   Ctrl+Enter show in folder   ·   Shift+Enter all results",
+            trf!(
+                "{} results   ·   Enter open   ·   Ctrl+Enter show in folder   ·   Shift+Enter all results", "결과 {}개   ·   Enter 열기   ·   Ctrl+Enter 폴더에서 보기   ·   Shift+Enter 전체 결과",
                 group_digits(self.total)
             )
         } else if self.searching {
-            "Searching…".to_string()
+            tr("Searching…", "검색하는 중…").to_string()
         } else if self.index.volumes.is_empty() {
-            "Indexing drives…".to_string()
+            tr("Indexing drives…", "드라이브를 인덱싱하는 중…").to_string()
         } else {
-            "No results".to_string()
+            tr("No results", "결과 없음").to_string()
         };
         RichText::new(text).small().weak()
     }

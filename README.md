@@ -52,6 +52,7 @@ folder, so both can be installed side by side.
 - **Preview and edit.** Text files open in an inline editor (Ctrl+S saves, keeping the encoding and
   line endings); images, hex dumps and folder listings preview too.
 - **Shell actions.** Open, show in folder, Properties, copy path, open in an external editor.
+- **Korean and English, light and dark.** Both follow the system, or are chosen in Settings.
 - **Quick search bar (Windows).** Press **Alt+Space** anywhere for a launcher-style search box that
   ranks programs and close matches first. Something keeps running in the notification area when
   its window is closed.

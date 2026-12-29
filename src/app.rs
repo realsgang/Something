@@ -1,6 +1,10 @@
 //! The desktop UI.
 
 use crate::actions;
+#[cfg(windows)]
+use crate::autostart;
+use crate::i18n::{Language, tr};
+use crate::trf;
 use crate::hotkey::{self, Background, BarSignals, DEFAULT_HOTKEY, Hotkey};
 use crate::index::{ATTR_HIDDEN, ATTR_SYSTEM, Index, SortKey, Source, data_dir};
 use crate::indexer::{Drive, Indexer, Phase, Update, fixed_drives};
@@ -35,6 +39,8 @@ const KEY_OPTIONS: &str = "search_options";
 const KEY_SORT: &str = "sort";
 const KEY_QUICK_SEARCH: &str = "quick_search";
 const KEY_HOTKEY: &str = "quick_search_hotkey";
+const KEY_LANGUAGE: &str = "language";
+const KEY_THEME: &str = "theme";
 const KEY_CLOSE_NOTICE_SHOWN: &str = "close_notice_shown";
 /// Upper end of the "re-index when older than" setting: one week.
 const MAX_AGE_LIMIT_MINUTES: u64 = 10_080;
@@ -342,6 +348,19 @@ pub struct SomethingApp {
     close_notice: bool,
     close_notice_shown: bool,
 
+    /// The language chosen in Settings; [`Language::apply`] makes it the one in use.
+    language: Language,
+    theme: egui::ThemePreference,
+    /// Whether Something starts with Windows, as it was when Settings was opened.
+    #[cfg(windows)]
+    autostart: bool,
+    /// Hide the window once its first frame has set up the quick search bar.
+    #[cfg(windows)]
+    start_hidden: bool,
+    /// Keeps that first frame off the screen.
+    #[cfg(windows)]
+    cloak: Option<autostart::Cloak>,
+
     editor: String,
     /// Elevated only: the editor command the user agreed to run as administrator this session,
     /// and the program it resolved to then. The command comes from settings or the environment,
@@ -374,12 +393,23 @@ pub struct SomethingApp {
 }
 
 impl SomethingApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    /// `in_background` starts with only the notification area icon, as at sign-in.
+    pub fn new(cc: &eframe::CreationContext<'_>, in_background: bool) -> Self {
         let mut app = Self::with_drives(cc, fixed_drives());
+        app.language.apply();
+        cc.egui_ctx.set_theme(app.theme);
         // The hotkey and tray icon exist on Windows only.
         if app.quick_search && cfg!(windows) {
             app.start_background(&cc.egui_ctx);
         }
+        // Without the icon nothing could bring a hidden window back, so then it is shown.
+        #[cfg(windows)]
+        if in_background && app.background.is_some() {
+            app.start_hidden = true;
+            app.cloak = autostart::Cloak::new(cc);
+        }
+        #[cfg(not(windows))]
+        let _ = in_background;
         app
     }
 
@@ -472,6 +502,14 @@ impl SomethingApp {
             hotkey_text_error: None,
             hotkey,
             hotkey_error: None,
+            language: get(KEY_LANGUAGE).map(|s| Language::from_key(&s)).unwrap_or_default(),
+            theme: get(KEY_THEME).map(|s| decode_theme(&s)).unwrap_or_default(),
+            #[cfg(windows)]
+            autostart: false,
+            #[cfg(windows)]
+            start_hidden: false,
+            #[cfg(windows)]
+            cloak: None,
             close_notice: false,
             close_notice_shown: get(KEY_CLOSE_NOTICE_SHOWN).is_some_and(|s| s == "1"),
             editor,
@@ -498,7 +536,7 @@ impl SomethingApp {
     fn start_background(&mut self, ctx: &egui::Context) {
         match Background::start(self.hotkey, ctx.clone(), Arc::clone(&self.bar_signals)) {
             Ok(background) => self.background = Some(background),
-            Err(e) => self.hotkey_error = Some(format!("Quick search is not available: {e}")),
+            Err(e) => self.hotkey_error = Some(trf!("Quick search is not available: {e}", "빠른 검색을 사용할 수 없습니다: {e}")),
         }
     }
 
@@ -526,6 +564,11 @@ impl SomethingApp {
     }
 
     fn show_main(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        {
+            self.start_hidden = false;
+            self.cloak = None;
+        }
         ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
@@ -600,21 +643,21 @@ impl SomethingApp {
         let mut exit = false;
         let modal = egui::Modal::new(egui::Id::unique("close-notice")).show(ctx, |ui| {
             ui.set_width(440.0);
-            ui.heading("Something keeps running");
-            ui.label(format!(
-                "Closing the window keeps Something in the notification area, so {} can open quick search from anywhere.",
+            ui.heading(tr("Something keeps running", "Something은 계속 실행됩니다"));
+            ui.label(trf!(
+                "Closing the window keeps Something in the notification area, so {} can open quick search from anywhere.", "창을 닫아도 Something은 알림 영역에 남아 있어서, 어디서나 {} 키로 빠른 검색을 열 수 있습니다.",
                 self.hotkey
             ));
             if let Some(err) = &self.hotkey_error {
                 ui.add_space(4.0);
-                ui.colored_label(ui.visuals().error_fg_color, format!("{err}. Choose another hotkey in File > Settings."));
+                ui.colored_label(ui.visuals().error_fg_color, trf!("{err}. Choose another hotkey in File > Settings.", "{err}. 파일 > 설정에서 다른 단축키를 선택하세요."));
             }
             ui.add_space(4.0);
-            ui.label("To quit, use File > Exit or right-click the icon. To close normally instead, turn off quick search in File > Settings.");
+            ui.label(tr("To quit, use File > Exit or right-click the icon. To close normally instead, turn off quick search in File > Settings.", "완전히 끝내려면 파일 > 종료를 누르거나 알림 영역 아이콘을 마우스 오른쪽 버튼으로 클릭하세요. 창을 닫을 때 바로 종료하려면 파일 > 설정에서 빠른 검색을 끄세요."));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                keep_running = ui.button("Keep running").clicked();
-                exit = ui.button("Exit now").clicked();
+                keep_running = ui.button(tr("Keep running", "계속 실행")).clicked();
+                exit = ui.button(tr("Exit now", "지금 종료")).clicked();
             });
         });
         // Dismissing it leaves the window open and answers nothing, so it can ask again.
@@ -675,7 +718,7 @@ impl SomethingApp {
                 Err(crossbeam_channel::TryRecvError::Disconnected) => {
                     // No tray icon or hotkey is left to bring a hidden window back.
                     self.background = None;
-                    self.hotkey_error = Some("Quick search stopped unexpectedly. Turn it off and on to restart it.".into());
+                    self.hotkey_error = Some(tr("Quick search stopped unexpectedly. Turn it off and on to restart it.", "빠른 검색이 예기치 않게 멈췄습니다. 껐다가 다시 켜면 다시 시작됩니다.").into());
                     self.show_main(ctx);
                     break;
                 }
@@ -827,7 +870,7 @@ impl SomethingApp {
         }
         let same = self.selected_row == Some(row);
         if !same && self.saving.is_some() {
-            self.set_status("Still saving…");
+            self.set_status(tr("Still saving…", "아직 저장하는 중…"));
             return;
         }
         if !same && self.preview.as_ref().is_some_and(|p| p.dirty) {
@@ -885,7 +928,7 @@ impl SomethingApp {
             self.preview_request = Some(path.clone());
             self.preview_loader.submit_edit(path);
             self.edit_when_ready = true;
-            self.set_status("Reading the whole file for editing…");
+            self.set_status(tr("Reading the whole file for editing…", "편집을 위해 파일 전체를 읽는 중…"));
         } else if let Err(e) = p.begin_edit() {
             self.set_status(e);
         }
@@ -900,7 +943,7 @@ impl SomethingApp {
         let path = fs_path(&full);
         let shell_path = if cfg!(windows) && win32_alias(&full) {
             Err(std::io::Error::other(
-                "the name ends in a dot or space or is a device name, so Windows would open a different item",
+                tr("the name ends in a dot or space or is a device name, so Windows would open a different item", "이름이 점이나 공백으로 끝나거나 장치 이름이어서 Windows가 다른 항목을 열게 됩니다"),
             ))
         } else {
             Ok(PathBuf::from(&full))
@@ -937,12 +980,12 @@ impl SomethingApp {
             }),
             RowAction::CopyPath => {
                 ctx.copy_text(full.clone());
-                self.set_status("Copied full path");
+                self.set_status(tr("Copied full path", "전체 경로를 복사했습니다"));
                 Ok(())
             }
             RowAction::CopyName => {
                 ctx.copy_text(name);
-                self.set_status("Copied name");
+                self.set_status(tr("Copied name", "이름을 복사했습니다"));
                 Ok(())
             }
             RowAction::EditInline => {
@@ -960,7 +1003,7 @@ impl SomethingApp {
             }
         };
         if let Err(e) = result {
-            self.set_status(format!("Failed: {e}"));
+            self.set_status(trf!("Failed: {e}", "실패: {e}"));
         }
     }
 
@@ -983,7 +1026,7 @@ impl SomethingApp {
 
     fn poll_shell(&mut self, ctx: &egui::Context) {
         while let Ok(e) = self.shell_errors.1.try_recv() {
-            self.set_status(format!("Failed: {e}"));
+            self.set_status(trf!("Failed: {e}", "실패: {e}"));
         }
         while let Ok(confirm) = self.editor_resolved.1.try_recv() {
             // A command that now resolves to another program is asked about again.
@@ -993,7 +1036,7 @@ impl SomethingApp {
             match confirm {
                 EditorConfirm { command, file, program: Ok(program) } if confirmed => {
                     if let Err(e) = self.shell_in_background(ctx, move || actions::edit_with(&program, &command, &file)) {
-                        self.set_status(format!("Failed: {e}"));
+                        self.set_status(trf!("Failed: {e}", "실패: {e}"));
                     }
                 }
                 confirm => self.editor_confirm = Some(confirm),
@@ -1006,7 +1049,7 @@ impl SomethingApp {
     fn rescan(&mut self) {
         self.find_drives(true);
         if self.drive_search.is_some() {
-            self.set_status("Re-indexing all drives…");
+            self.set_status(tr("Re-indexing all drives…", "모든 드라이브를 다시 인덱싱하는 중…"));
         }
     }
 
@@ -1025,7 +1068,7 @@ impl SomethingApp {
         });
         match spawned {
             Ok(_) => self.drive_search = Some(DriveSearch { found, reindex }),
-            Err(e) => self.set_status(format!("Could not look for drives: {e}")),
+            Err(e) => self.set_status(trf!("Could not look for drives: {e}", "드라이브를 찾을 수 없습니다: {e}")),
         }
     }
 
@@ -1036,7 +1079,7 @@ impl SomethingApp {
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.drive_search = None;
-                self.set_status("Could not look for drives");
+                self.set_status(tr("Could not look for drives", "드라이브를 찾을 수 없습니다"));
                 return;
             }
         };
@@ -1077,9 +1120,9 @@ impl SomethingApp {
         match spawned {
             Ok(_) => {
                 self.helper_start = Some(rx);
-                self.set_status("Starting the NTFS helper…");
+                self.set_status(tr("Starting the NTFS helper…", "NTFS 도우미를 시작하는 중…"));
             }
-            Err(e) => self.set_status(format!("Could not start the NTFS helper: {e}")),
+            Err(e) => self.set_status(trf!("Could not start the NTFS helper: {e}", "NTFS 도우미를 시작할 수 없습니다: {e}")),
         }
     }
 
@@ -1097,9 +1140,9 @@ impl SomethingApp {
                 // Only NTFS drives are read differently now; the others keep their index.
                 let drives: Vec<Drive> = self.included_drives().into_iter().filter(Drive::is_ntfs).collect();
                 self.indexer.start(drives, self.max_age(), true);
-                self.set_status("Fast NTFS indexing is on: re-indexing NTFS drives…");
+                self.set_status(tr("Fast NTFS indexing is on: re-indexing NTFS drives…", "빠른 NTFS 인덱싱을 켰습니다. NTFS 드라이브를 다시 인덱싱하는 중…"));
             }
-            Err(e) => self.set_status(format!("Fast NTFS indexing is not available: {e}")),
+            Err(e) => self.set_status(trf!("Fast NTFS indexing is not available: {e}", "빠른 NTFS 인덱싱을 사용할 수 없습니다: {e}")),
         }
     }
 
@@ -1108,7 +1151,7 @@ impl SomethingApp {
     /// succeeds (switching to another result, or closing).
     fn save_edit(&mut self, force: bool, then: Option<Pending>, ctx: &egui::Context) {
         if self.saving.is_some() {
-            self.set_status("Still saving…");
+            self.set_status(tr("Still saving…", "아직 저장하는 중…"));
             return;
         }
         let Some(p) = self.preview.as_ref() else { return };
@@ -1122,9 +1165,9 @@ impl SomethingApp {
         match spawned {
             Ok(_) => {
                 self.saving = Some(Saving { done: rx, then });
-                self.set_status("Saving…");
+                self.set_status(tr("Saving…", "저장하는 중…"));
             }
-            Err(e) => self.set_status(format!("Save failed: {e}")),
+            Err(e) => self.set_status(trf!("Save failed: {e}", "저장 실패: {e}")),
         }
     }
 
@@ -1137,7 +1180,7 @@ impl SomethingApp {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.saving = None;
                 self.quitting = false;
-                self.set_status("Save failed: the save thread stopped");
+                self.set_status(tr("Save failed: the save thread stopped", "저장 실패: 저장 작업이 중단되었습니다"));
                 return;
             }
         };
@@ -1158,7 +1201,7 @@ impl SomethingApp {
         };
         match result {
             Ok(()) => {
-                self.set_status(format!("Saved {name}"));
+                self.set_status(trf!("Saved {name}", "{name} 저장됨"));
                 match then {
                     // Typed while saving: ask again rather than drop those edits.
                     Some(next) if dirty => self.pending = Some(next),
@@ -1167,18 +1210,18 @@ impl SomethingApp {
                         self.select_pending(&item);
                     }
                     Some(Pending::Close) => self.close_window(ctx),
-                    Some(Pending::SessionEnd) => self.set_status(format!("Saved {name}. You can sign out or shut down now.")),
+                    Some(Pending::SessionEnd) => self.set_status(trf!("Saved {name}. You can sign out or shut down now.", "{name} 저장됨. 이제 로그아웃하거나 시스템을 종료해도 됩니다.")),
                     None => {}
                 }
             }
             Err(SaveError::Conflict(kind)) => {
                 self.quitting = false;
-                let choose = if self.preview.is_some() { " Choose Overwrite or Reload." } else { "" };
-                self.set_status(format!("Not saved. {}{choose}", kind.describe()));
+                let choose = if self.preview.is_some() { tr(" Choose Overwrite or Reload.", " 덮어쓰기 또는 다시 불러오기를 선택하세요.") } else { "" };
+                self.set_status(trf!("Not saved. {}{choose}", "저장하지 않았습니다. {}{choose}", kind.describe()));
             }
             Err(SaveError::Io(e)) => {
                 self.quitting = false;
-                self.set_status(format!("Save failed: {e}"));
+                self.set_status(trf!("Save failed: {e}", "저장 실패: {e}"));
             }
         }
     }
@@ -1317,7 +1360,7 @@ impl SomethingApp {
         if self.selected.is_none() {
             // The user meant the item that was selected, not whatever is first now.
             if self.selection_lost {
-                self.set_status("The selected item is no longer in the results");
+                self.set_status(tr("The selected item is no longer in the results", "선택한 항목이 더 이상 결과에 없습니다"));
                 return;
             }
             if !self.hits.is_empty() && matches!(a, RowAction::Open) {
@@ -1331,46 +1374,46 @@ impl SomethingApp {
 
     fn menu_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                if ui.add(egui::Button::new("Re-index all drives").shortcut_text("F5")).clicked() {
+            ui.menu_button(tr("File", "파일"), |ui| {
+                if ui.add(egui::Button::new(tr("Re-index all drives", "모든 드라이브 다시 인덱싱")).shortcut_text("F5")).clicked() {
                     self.rescan();
                     ui.close();
                 }
                 if cfg!(windows)
                     && !self.indexer.fast_indexing()
-                    && ui.add_enabled(self.helper_start.is_none(), egui::Button::new("Fast NTFS indexing (asks for administrator rights)")).clicked()
+                    && ui.add_enabled(self.helper_start.is_none(), egui::Button::new(tr("Fast NTFS indexing (asks for administrator rights)", "빠른 NTFS 인덱싱 (관리자 권한 필요)"))).clicked()
                 {
                     ui.close();
                     self.start_fast_indexing(ctx);
                 }
-                if ui.button("Settings…").clicked() {
+                if ui.button(tr("Settings…", "설정…")).clicked() {
                     self.show_settings = true;
                     ui.close();
                 }
                 ui.separator();
-                if ui.button("Exit").clicked() {
+                if ui.button(tr("Exit", "종료")).clicked() {
                     self.quit(ctx);
                 }
             });
-            ui.menu_button("Search", |ui| {
+            ui.menu_button(tr("Search", "검색"), |ui| {
                 let before = self.options;
-                ui.checkbox(&mut self.options.match_case, "Match case");
-                ui.checkbox(&mut self.options.match_path, "Match full path");
-                ui.checkbox(&mut self.options.regex, "Regular expression");
+                ui.checkbox(&mut self.options.match_case, tr("Match case", "대/소문자 구분"));
+                ui.checkbox(&mut self.options.match_path, tr("Match full path", "전체 경로에서 찾기"));
+                ui.checkbox(&mut self.options.regex, tr("Regular expression", "정규식"));
                 if self.options != before {
                     self.submit_search();
                 }
             });
-            ui.menu_button("View", |ui| {
-                let item = egui::Button::selectable(self.show_preview, "Preview pane").shortcut_text("F2");
+            ui.menu_button(tr("View", "보기"), |ui| {
+                let item = egui::Button::selectable(self.show_preview, tr("Preview pane", "미리 보기 창")).shortcut_text("F2");
                 if ui.add_enabled(!self.pane_locked(), item).clicked() {
                     self.show_preview = !self.show_preview;
                     self.load_preview();
                     ui.close();
                 }
             });
-            ui.menu_button("Help", |ui| {
-                if ui.add(egui::Button::new("Search syntax & shortcuts").shortcut_text("F1")).clicked() {
+            ui.menu_button(tr("Help", "도움말"), |ui| {
+                if ui.add(egui::Button::new(tr("Search syntax & shortcuts", "검색 문법과 단축키")).shortcut_text("F1")).clicked() {
                     self.show_help = true;
                     ui.close();
                 }
@@ -1391,15 +1434,15 @@ impl SomethingApp {
                 }
             };
             let mut changed = false;
-            changed |= toggle(ui, &mut self.options.regex, ".*", "Regular expression");
-            changed |= toggle(ui, &mut self.options.match_path, "\\", "Match full path");
-            changed |= toggle(ui, &mut self.options.match_case, "Aa", "Match case");
+            changed |= toggle(ui, &mut self.options.regex, ".*", tr("Regular expression", "정규식"));
+            changed |= toggle(ui, &mut self.options.match_path, "\\", tr("Match full path", "전체 경로에서 찾기"));
+            changed |= toggle(ui, &mut self.options.match_case, "Aa", tr("Match case", "대/소문자 구분"));
 
             let resp = ui.add_sized(
                 [ui.available_width(), 28.0],
                 egui::TextEdit::singleline(&mut self.query)
                     .id(egui::Id::unique(SEARCH_BOX_ID))
-                    .hint_text("Search everything…   e.g.  report ext:pdf   *.rs   size:>100mb   dm:today   folder:src")
+                    .hint_text(tr("Search everything…   e.g.  report ext:pdf   *.rs   size:>100mb   dm:today   folder:src", "모든 파일 검색…   예:  보고서 ext:pdf   ㅂㄱㅅ   *.hwp   size:>100mb   dm:today   folder:사진"))
                     .font(egui::TextStyle::Body)
                     .align(egui::Align2::LEFT_CENTER),
             );
@@ -1425,9 +1468,9 @@ impl SomethingApp {
             let total = self.shown.total_entries();
             let count = group_digits(self.hits.len());
             let text = if self.query.trim().is_empty() {
-                format!("{count} objects")
+                trf!("{count} objects", "{count}개 항목")
             } else {
-                format!("{count} of {} objects", group_digits(total))
+                trf!("{count} of {} objects", "전체 {}개 중 {count}개", group_digits(total))
             };
             ui.label(RichText::new(text).strong());
             if self.searching {
@@ -1437,8 +1480,8 @@ impl SomethingApp {
             }
             if memory::is_low() {
                 ui.separator();
-                ui.colored_label(ui.visuals().warn_fg_color, "Low memory")
-                    .on_hover_text("The computer is almost out of memory. Save your changes and close other programs.");
+                ui.colored_label(ui.visuals().warn_fg_color, tr("Low memory", "메모리 부족"))
+                    .on_hover_text(tr("The computer is almost out of memory. Save your changes and close other programs.", "컴퓨터의 메모리가 거의 다 찼습니다. 변경 내용을 저장하고 다른 프로그램을 닫으세요."));
             }
             if let Some((msg, since)) = &mut self.status {
                 // This also runs for a hidden window, while the quick search bar shows: the
@@ -1457,11 +1500,13 @@ impl SomethingApp {
                 if cfg!(windows)
                     && !self.indexer.fast_indexing()
                     && ui
-                        .add_enabled(self.helper_start.is_none(), egui::Button::new("⚡ Fast NTFS indexing").small())
-                        .on_hover_text(
+                        .add_enabled(self.helper_start.is_none(), egui::Button::new(tr("⚡ Fast NTFS indexing", "⚡ 빠른 NTFS 인덱싱")).small())
+                        .on_hover_text(tr(
                             "Starts a small helper with administrator rights (one UAC prompt) that reads the NTFS master \
                              file table: indexing takes seconds instead of minutes. Something itself keeps running without them.",
-                        )
+                            "NTFS 마스터 파일 테이블을 읽는 작은 도우미를 관리자 권한으로 시작합니다(권한 요청 한 번). \
+                             인덱싱이 몇 분이 아니라 몇 초면 끝납니다. Something 자체는 관리자 권한 없이 계속 실행됩니다.",
+                        ))
                         .clicked()
                 {
                     self.start_fast_indexing(ctx);
@@ -1478,13 +1523,13 @@ impl SomethingApp {
         if self.hits.is_empty() {
             ui.centered_and_justified(|ui| {
                 let msg = if self.index.volumes.is_empty() && self.indexer.is_busy() {
-                    "Indexing drives…"
+                    tr("Indexing drives…", "드라이브를 인덱싱하는 중…")
                 } else if self.searching {
-                    "Searching…"
+                    tr("Searching…", "검색하는 중…")
                 } else if self.index.volumes.is_empty() {
-                    "No drives indexed. Check File > Settings."
+                    tr("No drives indexed. Check File > Settings.", "인덱싱한 드라이브가 없습니다. 파일 > 설정을 확인하세요.")
                 } else {
-                    "No results"
+                    tr("No results", "결과 없음")
                 };
                 ui.weak(msg);
             });
@@ -1521,10 +1566,10 @@ impl SomethingApp {
         table
             .header(24.0, |mut header| {
                 for (key, title) in [
-                    (SortKey::Name, "Name"),
-                    (SortKey::Path, "Path"),
-                    (SortKey::Size, "Size"),
-                    (SortKey::Modified, "Date Modified"),
+                    (SortKey::Name, tr("Name", "이름")),
+                    (SortKey::Path, tr("Path", "경로")),
+                    (SortKey::Size, tr("Size", "크기")),
+                    (SortKey::Modified, tr("Date Modified", "수정한 날짜")),
                 ] {
                     header.col(|ui| {
                         let arrow = match (sort.key == key, sort.descending) {
@@ -1581,13 +1626,13 @@ impl SomethingApp {
                     resp.context_menu(|ui| {
                         let is_dir = row_menu.as_ref().is_some_and(|menu| menu.is_dir);
                         let items = [
-                            ("Open", RowAction::Open),
-                            ("Show in folder", RowAction::Reveal),
-                            ("Edit in preview pane", RowAction::EditInline),
-                            ("Open in external editor", RowAction::EditExternal),
-                            ("Copy full path", RowAction::CopyPath),
-                            ("Copy name", RowAction::CopyName),
-                            ("Properties", RowAction::Properties),
+                            (tr("Open", "열기"), RowAction::Open),
+                            (tr("Show in folder", "폴더에서 보기"), RowAction::Reveal),
+                            (tr("Edit in preview pane", "미리 보기 창에서 편집"), RowAction::EditInline),
+                            (tr("Open in external editor", "외부 편집기로 열기"), RowAction::EditExternal),
+                            (tr("Copy full path", "전체 경로 복사"), RowAction::CopyPath),
+                            (tr("Copy name", "이름 복사"), RowAction::CopyName),
+                            (tr("Properties", "속성"), RowAction::Properties),
                         ];
                         for (label, act) in items {
                             if matches!(act, RowAction::EditInline | RowAction::EditExternal) && is_dir
@@ -1630,7 +1675,7 @@ impl SomethingApp {
                         self.run_action(act, ctx);
                     }
                 }
-                None => self.set_status(format!("No longer in the results: {}", menu.item.path)),
+                None => self.set_status(trf!("No longer in the results: {}", "더 이상 결과에 없습니다: {}", menu.item.path)),
             }
         }
         self.row_menu = row_menu;
@@ -1658,7 +1703,7 @@ impl SomethingApp {
             ui.add_space(6.0);
             ui.add(egui::Label::new(RichText::new(v.name(hit.idx)).heading()).wrap());
             ui.add(egui::Label::new(RichText::new(&path).small().weak()).wrap());
-            ui.weak(format!("{} · {} · indexed by {}", format_size(e.size), format_local(e.mtime), v.source.label()));
+            ui.weak(trf!("{} · {} · indexed by {}", "{} · {} · 인덱싱 방식: {}", format_size(e.size), format_local(e.mtime), v.source.label()));
             (fs_path(&path), e.is_dir())
         } else if let Some(path) = detached_file {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1666,11 +1711,11 @@ impl SomethingApp {
             ui.add(egui::Label::new(RichText::new(name).heading()).wrap());
             ui.add(egui::Label::new(RichText::new(path.display().to_string()).small().weak()).wrap());
             let editing = self.preview.as_ref().is_some_and(|p| p.editing);
-            ui.weak(if editing { "No longer in the results. Save or discard your changes." } else { "No longer in the results." });
+            ui.weak(if editing { tr("No longer in the results. Save or discard your changes.", "더 이상 결과에 없습니다. 변경 내용을 저장하거나 취소하세요.") } else { tr("No longer in the results.", "더 이상 결과에 없습니다.") });
             (path, false)
         } else {
             ui.add_space(12.0);
-            ui.weak("Select a result to preview it here.");
+            ui.weak(tr("Select a result to preview it here.", "결과를 선택하면 여기에 미리 보기가 나옵니다."));
             return;
         };
         ui.add_space(4.0);
@@ -1685,31 +1730,31 @@ impl SomethingApp {
             if detached {
                 return;
             }
-            if ui.button("Open").clicked() {
+            if ui.button(tr("Open", "열기")).clicked() {
                 action = Some(RowAction::Open);
             }
-            if ui.button("Show in folder").clicked() {
+            if ui.button(tr("Show in folder", "폴더에서 보기")).clicked() {
                 action = Some(RowAction::Reveal);
             }
-            if ui.button("Copy path").clicked() {
+            if ui.button(tr("Copy path", "경로 복사")).clicked() {
                 action = Some(RowAction::CopyPath);
             }
             if !is_dir {
                 if !editing {
-                    let resp = ui.add_enabled(can_edit, egui::Button::new("✏ Edit"));
+                    let resp = ui.add_enabled(can_edit, egui::Button::new(tr("✏ Edit", "✏ 편집")));
                     let resp = match &not_editable {
-                        Some(reason) => resp.on_disabled_hover_text(format!("Cannot edit inline: {reason}")),
-                        None => resp.on_hover_text("Edit this file here (F4)"),
+                        Some(reason) => resp.on_disabled_hover_text(trf!("Cannot edit inline: {reason}", "여기서 편집할 수 없습니다: {reason}")),
+                        None => resp.on_hover_text(tr("Edit this file here (F4)", "이 파일을 여기서 편집 (F4)")),
                     };
                     if resp.clicked() {
                         begin_edit = true;
                     }
                 }
-                if ui.button("External editor").on_hover_text(format!("{} (Ctrl+E)", self.editor)).clicked() {
+                if ui.button(tr("External editor", "외부 편집기")).on_hover_text(format!("{} (Ctrl+E)", self.editor)).clicked() {
                     action = Some(RowAction::EditExternal);
                 }
             }
-            if cfg!(windows) && ui.button("Properties").clicked() {
+            if cfg!(windows) && ui.button(tr("Properties", "속성")).clicked() {
                 action = Some(RowAction::Properties);
             }
         });
@@ -1718,32 +1763,32 @@ impl SomethingApp {
             let (dirty, conflict) = self.preview.as_ref().map_or((false, None), |p| (p.dirty, p.conflict));
             let saving = self.saving.is_some();
             ui.horizontal(|ui| {
-                if ui.add_enabled(dirty && !saving, egui::Button::new("💾 Save")).on_hover_text("Ctrl+S").clicked() {
+                if ui.add_enabled(dirty && !saving, egui::Button::new(tr("💾 Save", "💾 저장"))).on_hover_text("Ctrl+S").clicked() {
                     save = true;
                 }
-                if ui.add_enabled(!saving, egui::Button::new(if dirty { "Discard changes" } else { "Done" })).clicked() {
+                if ui.add_enabled(!saving, egui::Button::new(if dirty { tr("Discard changes", "변경 내용 취소") } else { tr("Done", "완료") })).clicked() {
                     cancel = true;
                 }
                 if saving {
                     ui.spinner();
-                    ui.weak("Saving…");
+                    ui.weak(tr("Saving…", "저장하는 중…"));
                 } else if dirty {
-                    ui.colored_label(ui.visuals().warn_fg_color, "⏺ modified");
+                    ui.colored_label(ui.visuals().warn_fg_color, tr("⏺ modified", "⏺ 수정됨"));
                 }
             });
             if let Some(style) = self.preview.as_ref().and_then(|p| p.mixed_newlines_saved_as()) {
                 ui.colored_label(
                     ui.visuals().warn_fg_color,
-                    format!("This file mixes CRLF and LF line endings. Saving uses {style} for every line."),
+                    trf!("This file mixes CRLF and LF line endings. Saving uses {style} for every line.", "이 파일에는 CRLF와 LF 줄 바꿈이 섞여 있습니다. 저장하면 모든 줄에 {style}를 사용합니다."),
                 );
             }
             if let Some(kind) = conflict {
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(ui.visuals().error_fg_color, kind.describe());
-                    if ui.add_enabled(!saving, egui::Button::new("Overwrite")).clicked() {
+                    if ui.add_enabled(!saving, egui::Button::new(tr("Overwrite", "덮어쓰기"))).clicked() {
                         force_save = true;
                     }
-                    if ui.add_enabled(!saving, egui::Button::new("Reload from disk")).clicked() {
+                    if ui.add_enabled(!saving, egui::Button::new(tr("Reload from disk", "디스크에서 다시 불러오기"))).clicked() {
                         reload = true;
                     }
                 });
@@ -1775,7 +1820,7 @@ impl SomethingApp {
                 show_content(ui, &mut p.content);
             }
         } else if self.preview_request.is_some() {
-            ui.weak("Loading preview…");
+            ui.weak(tr("Loading preview…", "미리 보기를 불러오는 중…"));
         }
 
         if begin_edit {
@@ -1814,20 +1859,20 @@ impl SomethingApp {
         let mut choice = None;
         let modal = egui::Modal::new(egui::Id::unique("unsaved-changes")).show(ctx, |ui| {
             ui.set_width(340.0);
-            ui.heading("Unsaved changes");
-            ui.label(format!("Save your changes to {name}?"));
+            ui.heading(tr("Unsaved changes", "저장하지 않은 변경 내용"));
+            ui.label(trf!("Save your changes to {name}?", "{name}의 변경 내용을 저장할까요?"));
             if ending_session {
-                ui.label("They held up signing out or shutting down. Start it again afterwards.");
+                ui.label(tr("They held up signing out or shutting down. Start it again afterwards.", "이 때문에 로그아웃 또는 시스템 종료가 멈췄습니다. 처리한 뒤 다시 시도하세요."));
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Save").clicked() {
+                if ui.button(tr("Save", "저장")).clicked() {
                     choice = Some(0);
                 }
-                if ui.button("Don't save").clicked() {
+                if ui.button(tr("Don't save", "저장 안 함")).clicked() {
                     choice = Some(1);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel", "취소")).clicked() {
                     choice = Some(2);
                 }
             });
@@ -1869,20 +1914,20 @@ impl SomethingApp {
         let mut choice = None;
         let modal = egui::Modal::new(egui::Id::unique("confirm-elevated-editor")).show(ctx, |ui| {
             ui.set_width(420.0);
-            ui.heading("Run the editor as administrator?");
-            ui.label("Something is running as administrator, so the external editor would too.");
+            ui.heading(tr("Run the editor as administrator?", "편집기를 관리자 권한으로 실행할까요?"));
+            ui.label(tr("Something is running as administrator, so the external editor would too.", "Something이 관리자 권한으로 실행 중이어서 외부 편집기도 관리자 권한으로 실행됩니다."));
             ui.add_space(4.0);
             ui.label(RichText::new(&confirm.command).monospace());
             match &confirm.program {
-                Ok(p) => ui.weak(format!("Program: {}", p.display())),
+                Ok(p) => ui.weak(trf!("Program: {}", "프로그램: {}", p.display())),
                 Err(e) => ui.colored_label(Color32::RED, e),
             };
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.add_enabled(confirm.program.is_ok(), egui::Button::new("Run as administrator")).clicked() {
+                if ui.add_enabled(confirm.program.is_ok(), egui::Button::new(tr("Run as administrator", "관리자 권한으로 실행"))).clicked() {
                     choice = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr("Cancel", "취소")).clicked() {
                     choice = Some(false);
                 }
             });
@@ -1895,7 +1940,7 @@ impl SomethingApp {
         if run {
             self.editor_confirmed = Some((command.clone(), program.clone()));
             if let Err(e) = self.shell_in_background(ctx, move || actions::edit_with(&program, &command, &file)) {
-                self.set_status(format!("Failed: {e}"));
+                self.set_status(trf!("Failed: {e}", "실패: {e}"));
             }
         }
     }
@@ -1905,17 +1950,78 @@ impl SomethingApp {
         let mut changed_drives: Vec<(char, bool)> = Vec::new();
         let mut clear_cache = false;
         let (mut quick_toggled, mut hotkey_lost_focus) = (false, false);
-        egui::Window::new("Settings")
+        #[cfg(windows)]
+        let mut autostart_toggled = false;
+        #[cfg(windows)]
+        if open && !self.settings_shown {
+            // Task Manager can change it too.
+            self.autostart = autostart::is_enabled();
+        }
+        // The windows keep their id, and so their place, when the language changes.
+        egui::Window::new(tr("Settings", "설정"))
+            .id(egui::Id::unique("settings"))
             .open(&mut open)
+            .vscroll(true)
+            .default_height(620.0)
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.strong("External editor");
-                ui.label("Command used by “External editor” and Ctrl+E. The file path is appended.");
+                ui.strong(tr("Appearance", "화면"));
+                egui::Grid::new("appearance").num_columns(2).show(ui, |ui| {
+                    ui.label(tr("Theme", "테마"));
+                    ui.horizontal(|ui| {
+                        let before = self.theme;
+                        for (theme, label) in [
+                            (egui::ThemePreference::System, tr("System", "시스템 설정")),
+                            (egui::ThemePreference::Light, tr("Light", "밝게")),
+                            (egui::ThemePreference::Dark, tr("Dark", "어둡게")),
+                        ] {
+                            ui.selectable_value(&mut self.theme, theme, label);
+                        }
+                        if self.theme != before {
+                            ctx.set_theme(self.theme);
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(tr("Language", "언어"));
+                    ui.horizontal(|ui| {
+                        let before = self.language;
+                        // Each language by its own name, for whoever cannot read the current one.
+                        for (language, label) in [
+                            (Language::System, tr("System", "시스템 설정")),
+                            (Language::Korean, "한국어"),
+                            (Language::English, "English"),
+                        ] {
+                            ui.selectable_value(&mut self.language, language, label);
+                        }
+                        if self.language != before {
+                            self.language.apply();
+                            ctx.request_repaint();
+                        }
+                    });
+                    ui.end_row();
+                });
+                ui.add_space(10.0);
+
+                #[cfg(windows)]
+                {
+                    ui.strong(tr("Startup", "시작"));
+                    autostart_toggled = ui
+                        .checkbox(&mut self.autostart, tr("Start with Windows", "Windows 시작 시 자동 실행"))
+                        .on_hover_text(tr(
+                            "Starts in the notification area without opening the window. With quick search off, the window opens.",
+                            "창을 열지 않고 알림 영역에서 시작합니다. 빠른 검색이 꺼져 있으면 창이 열립니다.",
+                        ))
+                        .changed();
+                    ui.add_space(10.0);
+                }
+
+                ui.strong(tr("External editor", "외부 편집기"));
+                ui.label(tr("Command used by “External editor” and Ctrl+E. The file path is appended.", "“외부 편집기”와 Ctrl+E에 사용할 명령입니다. 뒤에 파일 경로가 붙습니다."));
                 ui.text_edit_singleline(&mut self.editor);
                 ui.add_space(10.0);
 
-                ui.strong("Drives");
+                ui.strong(tr("Drives", "드라이브"));
                 for d in &self.drives {
                     let mut on = !self.excluded.contains(&d.letter);
                     let mut label = volume_name(d.letter);
@@ -1931,27 +2037,27 @@ impl SomethingApp {
                 }
                 ui.add_space(10.0);
 
-                ui.strong("Index");
+                ui.strong(tr("Index", "인덱스"));
                 ui.horizontal(|ui| {
-                    ui.label("Re-index on startup when older than");
-                    ui.add(egui::DragValue::new(&mut self.max_age_minutes).range(0..=MAX_AGE_LIMIT_MINUTES).suffix(" min"));
+                    ui.label(tr("Re-index on startup when older than", "시작할 때 이보다 오래된 인덱스는 다시 만들기:"));
+                    ui.add(egui::DragValue::new(&mut self.max_age_minutes).range(0..=MAX_AGE_LIMIT_MINUTES).suffix(tr(" min", "분")));
                 });
-                ui.weak(format!("Cache: {}", data_dir().join("index").display()));
-                if ui.button("Delete cached indexes").clicked() {
+                ui.weak(trf!("Cache: {}", "캐시: {}", data_dir().join("index").display()));
+                if ui.button(tr("Delete cached indexes", "저장된 인덱스 삭제")).clicked() {
                     clear_cache = true;
                 }
                 ui.add_space(10.0);
 
                 // The hotkey and tray icon exist on Windows only.
                 if cfg!(windows) {
-                    ui.strong("Quick search");
+                    ui.strong(tr("Quick search", "빠른 검색"));
                     quick_toggled = ui
-                        .checkbox(&mut self.quick_search, "Search from anywhere with a hotkey")
-                        .on_hover_text("Closing the window then keeps Something running in the notification area; use Exit to quit.")
+                        .checkbox(&mut self.quick_search, tr("Search from anywhere with a hotkey", "단축키로 어디서나 검색"))
+                        .on_hover_text(tr("Closing the window then keeps Something running in the notification area; use Exit to quit.", "켜 두면 창을 닫아도 Something이 알림 영역에서 계속 실행됩니다. 끝내려면 종료를 누르세요."))
                         .changed();
                     ui.add_enabled_ui(self.quick_search, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label("Hotkey");
+                            ui.label(tr("Hotkey", "단축키"));
                             let resp = ui.add(egui::TextEdit::singleline(&mut self.hotkey_text).desired_width(140.0));
                             hotkey_lost_focus = resp.lost_focus();
                         });
@@ -1964,6 +2070,14 @@ impl SomethingApp {
         self.show_settings = open;
         // However Settings closed (its button, Esc), the field went with it without losing focus.
         let settings_closed = std::mem::replace(&mut self.settings_shown, open) && !open;
+
+        #[cfg(windows)]
+        if autostart_toggled {
+            if let Err(e) = autostart::set_enabled(self.autostart) {
+                self.set_status(trf!("Could not change the startup setting: {e}", "자동 실행 설정을 바꿀 수 없습니다: {e}"));
+            }
+            self.autostart = autostart::is_enabled();
+        }
 
         if quick_toggled {
             // A half-typed hotkey gives way to the one that will actually be registered, so the
@@ -1998,36 +2112,37 @@ impl SomethingApp {
         }
         if clear_cache {
             match crate::index::remove_own_dir(&data_dir().join("index")) {
-                Ok(()) => self.set_status("Deleted cached indexes; they are rebuilt on the next re-index"),
-                Err(e) => self.set_status(format!("Could not delete cache: {e}")),
+                Ok(()) => self.set_status(tr("Deleted cached indexes; they are rebuilt on the next re-index", "저장된 인덱스를 삭제했습니다. 다음에 인덱싱할 때 다시 만들어집니다")),
+                Err(e) => self.set_status(trf!("Could not delete cache: {e}", "캐시를 삭제할 수 없습니다: {e}")),
             }
         }
     }
 
     fn help_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_help;
-        egui::Window::new("Search syntax & shortcuts")
+        egui::Window::new(tr("Search syntax & shortcuts", "검색 문법과 단축키"))
+            .id(egui::Id::unique("help"))
             .open(&mut open)
             .default_width(520.0)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     let rows: &[(&str, &str)] = &[
-                        ("foo bar", "names containing foo and bar"),
-                        ("\"foo bar\"", "names containing the exact text foo bar"),
-                        ("ㅂㅎㄱ   보허", "Korean initials or unfinished text, both find 보험금"),
-                        ("!foo", "names not containing foo"),
-                        ("foo|bar", "names containing foo or bar"),
-                        ("*.rs   a?c", "wildcards, matched against the whole name"),
-                        ("src\\main", "a term with \\ or / matches the full path"),
-                        ("ext:pdf;docx", "file extension"),
-                        ("file:   folder:", "only files / only folders (folder:src works too)"),
-                        ("size:>100mb", "size; also >=, <, <=, 1mb..10mb, empty"),
-                        ("dm:today", "modified: today, yesterday, 24h, 7d, 2w, 1y"),
-                        ("dm:2026-01-31", "modified that day; also >date, <date, a..b"),
-                        ("regex:^a.*z$", "regular expression on the name"),
-                        ("path:foo", "match this term against the full path"),
+                        ("foo bar", tr("names containing foo and bar", "foo와 bar가 모두 들어 있는 이름")),
+                        ("\"foo bar\"", tr("names containing the exact text foo bar", "foo bar가 그대로 들어 있는 이름")),
+                        ("ㅂㅎㄱ   보허", tr("Korean initials or unfinished text, both find 보험금", "초성이나 입력 중인 글자. 둘 다 보험금을 찾음")),
+                        ("!foo", tr("names not containing foo", "foo가 들어 있지 않은 이름")),
+                        ("foo|bar", tr("names containing foo or bar", "foo나 bar가 들어 있는 이름")),
+                        ("*.rs   a?c", tr("wildcards, matched against the whole name", "와일드카드. 이름 전체와 비교")),
+                        ("src\\main", tr("a term with \\ or / matches the full path", "\\ 나 / 가 있으면 전체 경로와 비교")),
+                        ("ext:pdf;docx", tr("file extension", "파일 확장자")),
+                        ("file:   folder:", tr("only files / only folders (folder:src works too)", "파일만 / 폴더만 (folder:src처럼도 사용)")),
+                        ("size:>100mb", tr("size; also >=, <, <=, 1mb..10mb, empty", "크기. >=, <, <=, 1mb..10mb, empty도 가능")),
+                        ("dm:today", tr("modified: today, yesterday, 24h, 7d, 2w, 1y", "수정한 날: today(오늘), yesterday(어제), 24h, 7d, 2w, 1y")),
+                        ("dm:2026-01-31", tr("modified that day; also >date, <date, a..b", "그날 수정함. >날짜, <날짜, a..b도 가능")),
+                        ("regex:^a.*z$", tr("regular expression on the name", "이름에 정규식 적용")),
+                        ("path:foo", tr("match this term against the full path", "이 단어를 전체 경로와 비교")),
                     ];
-                    ui.strong("Search");
+                    ui.strong(tr("Search", "검색"));
                     egui::Grid::new("syntax").striped(true).num_columns(2).show(ui, |ui| {
                         for (q, d) in rows {
                             ui.monospace(*q);
@@ -2036,20 +2151,20 @@ impl SomethingApp {
                         }
                     });
                     ui.add_space(10.0);
-                    ui.strong("Keyboard");
+                    ui.strong(tr("Keyboard", "키보드"));
                     let keys: &[(&str, &str)] = &[
-                        ("⬆ ⬇  PgUp PgDn", "move the selection"),
-                        ("Enter / double-click", "open"),
-                        ("Ctrl+Enter", "show in folder"),
-                        ("Alt+Enter", "properties"),
-                        ("F4", "edit in the preview pane"),
-                        ("Ctrl+S", "save the file being edited"),
-                        ("Ctrl+E", "open in the external editor"),
-                        ("Ctrl+Shift+C", "copy full path"),
-                        ("Ctrl+F / Esc", "focus the search box / clear it"),
-                        ("Tab", "switch between the search box and the results"),
-                        ("F2", "toggle the preview pane"),
-                        ("F5", "re-index all drives"),
+                        ("⬆ ⬇  PgUp PgDn", tr("move the selection", "선택 이동")),
+                        (tr("Enter / double-click", "Enter / 두 번 클릭"), tr("open", "열기")),
+                        ("Ctrl+Enter", tr("show in folder", "폴더에서 보기")),
+                        ("Alt+Enter", tr("properties", "속성")),
+                        ("F4", tr("edit in the preview pane", "미리 보기 창에서 편집")),
+                        ("Ctrl+S", tr("save the file being edited", "편집 중인 파일 저장")),
+                        ("Ctrl+E", tr("open in the external editor", "외부 편집기로 열기")),
+                        ("Ctrl+Shift+C", tr("copy full path", "전체 경로 복사")),
+                        ("Ctrl+F / Esc", tr("focus the search box / clear it", "검색창으로 이동 / 검색창 비우기")),
+                        ("Tab", tr("switch between the search box and the results", "검색창과 결과 사이 이동")),
+                        ("F2", tr("toggle the preview pane", "미리 보기 창 켜기/끄기")),
+                        ("F5", tr("re-index all drives", "모든 드라이브 다시 인덱싱")),
                     ];
                     egui::Grid::new("keys").striped(true).num_columns(2).show(ui, |ui| {
                         for (k, d) in keys {
@@ -2061,15 +2176,15 @@ impl SomethingApp {
                     // The hotkey and the bar exist on Windows only.
                     if cfg!(windows) {
                         ui.add_space(10.0);
-                        ui.strong("Quick search bar");
-                        ui.label(format!("{} opens it from anywhere (File > Settings to change or turn off).", self.hotkey));
+                        ui.strong(tr("Quick search bar", "빠른 검색창"));
+                        ui.label(trf!("{} opens it from anywhere (File > Settings to change or turn off).", "어디서나 {} 키로 엽니다. (파일 > 설정에서 변경하거나 끌 수 있음)", self.hotkey));
                         let bar_keys: &[(&str, &str)] = &[
-                            ("Up / Down", "move the selection"),
-                            ("Enter", "open"),
-                            ("Ctrl+Enter", "show in folder"),
-                            ("Shift+Enter", "show all results in this window"),
-                            ("Ctrl+Shift+C", "copy full path"),
-                            ("Esc", "close the bar"),
+                            ("Up / Down", tr("move the selection", "선택 이동")),
+                            ("Enter", tr("open", "열기")),
+                            ("Ctrl+Enter", tr("show in folder", "폴더에서 보기")),
+                            ("Shift+Enter", tr("show all results in this window", "이 창에서 모든 결과 보기")),
+                            ("Ctrl+Shift+C", tr("copy full path", "전체 경로 복사")),
+                            ("Esc", tr("close the bar", "검색창 닫기")),
                         ];
                         egui::Grid::new("bar-keys").striped(true).num_columns(2).show(ui, |ui| {
                             for (k, d) in bar_keys {
@@ -2095,7 +2210,7 @@ fn show_content(ui: &mut egui::Ui, content: &mut Content) {
     match &*content {
         Content::Text { text, truncated } => {
             if *truncated {
-                ui.weak("Showing the beginning of the file.");
+                ui.weak(tr("Showing the beginning of the file.", "파일의 앞부분만 표시합니다."));
             }
             egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
                 let mut view: &str = text;
@@ -2115,19 +2230,19 @@ fn show_content(ui: &mut egui::Ui, content: &mut Content) {
             }
         }
         Content::Binary(dump) => {
-            ui.weak("Binary file");
+            ui.weak(tr("Binary file", "바이너리 파일"));
             egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
                 ui.add(egui::Label::new(RichText::new(dump).monospace()).extend());
             });
         }
         Content::Directory { entries, total } => {
-            ui.weak(format!("{} items", group_digits(*total)));
+            ui.weak(trf!("{} items", "{}개 항목", group_digits(*total)));
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 for (is_dir, name) in entries {
                     ui.label(format!("{} {name}", if *is_dir { "🗀" } else { "🗋" }));
                 }
                 if *total > entries.len() {
-                    ui.weak(format!("… {} more", total - entries.len()));
+                    ui.weak(trf!("… {} more", "… 외 {}개", total - entries.len()));
                 }
             });
         }
@@ -2174,59 +2289,62 @@ fn drive_chip(ui: &mut egui::Ui, s: &crate::indexer::VolumeStatus) {
     let progress = s.progress.load(Ordering::Relaxed);
     let total = s.total.load(Ordering::Relaxed);
     let (text, color, tip) = match &s.phase {
-        Phase::Waiting => (format!("{letter} …"), None, "Waiting".to_string()),
+        Phase::Waiting => (format!("{letter} …"), None, tr("Waiting", "대기 중").to_string()),
         Phase::Indexing(Source::Mft) => {
             let pct = (progress * 100).checked_div(total).unwrap_or(0);
-            (format!("{letter} {pct}%"), None, "Reading the NTFS master file table".to_string())
+            (format!("{letter} {pct}%"), None, tr("Reading the NTFS master file table", "NTFS 마스터 파일 테이블을 읽는 중").to_string())
         }
         Phase::Indexing(Source::Walk) => (
             format!("{letter} {}", group_digits(progress)),
             None,
-            if cfg!(windows) { "Scanning folders (run as administrator for much faster indexing)" } else { "Scanning folders" }.to_string(),
+            if cfg!(windows) { tr("Scanning folders (run as administrator for much faster indexing)", "폴더를 검사하는 중 (관리자 권한으로 실행하면 훨씬 빠름)") } else { tr("Scanning folders", "폴더를 검사하는 중") }.to_string(),
         ),
         Phase::Ready => {
-            let mut tip = format!("{} entries", group_digits(s.entries));
+            let mut tip = trf!("{} entries", "{}개 항목", group_digits(s.entries));
             if let Some(src) = s.source {
                 tip.push_str(&format!(" · {}", src.label()));
             }
             if let Some(at) = s.built_at {
-                tip.push_str(&format!(" · indexed {}", ago(at)));
+                tip.push_str(&trf!(" · indexed {}", " · {} 인덱싱", ago(at)));
             }
             if let Some(t) = s.build_time {
-                tip.push_str(&format!(" in {:.1} s", t.as_secs_f64()));
+                tip.push_str(&trf!(" in {:.1} s", " ({:.1}초 걸림)", t.as_secs_f64()));
             }
             if s.refreshing {
-                tip.push_str(" · refreshing now");
+                tip.push_str(tr(" · refreshing now", " · 지금 새로 고치는 중"));
             }
             if s.watching {
-                tip.push_str("\nNew, changed and deleted files are picked up as they happen");
+                tip.push_str(tr(
+                    "\nNew, changed and deleted files are picked up as they happen",
+                    "\n새로 만들거나 변경, 삭제한 파일이 바로 반영됩니다",
+                ));
                 if let Some(at) = s.updated_at {
-                    tip.push_str(&format!(" (last update {})", ago(at)));
+                    tip.push_str(&trf!(" (last update {})", " (마지막 반영: {})", ago(at)));
                 }
             } else if let Some(err) = &s.watch_error {
-                tip.push_str(&format!("\nChanges are not followed right now ({err}); Something keeps trying"));
+                tip.push_str(&trf!("\nChanges are not followed right now ({err}); Something keeps trying", "\n지금은 변경 내용을 따라가지 못합니다 ({err}). 계속 다시 시도합니다"));
             }
             if s.skipped > 0 {
-                tip.push_str(&format!("\n{} items could not be read and are missing", group_digits(s.skipped)));
+                tip.push_str(&trf!("\n{} items could not be read and are missing", "\n{}개 항목은 읽을 수 없어 빠졌습니다", group_digits(s.skipped)));
             }
             if s.not_followed > 0 {
-                tip.push_str(&format!(
-                    "\n{} folders (links, mounted drives, system folders, repeated paths) were not entered",
+                tip.push_str(&trf!(
+                    "\n{} folders (links, mounted drives, system folders, repeated paths) were not entered", "\n폴더 {}개(링크, 연결된 드라이브, 시스템 폴더, 중복 경로)는 들어가지 않았습니다",
                     group_digits(s.not_followed)
                 ));
             }
             if let Some(err) = &s.cache_error {
-                tip.push_str(&format!("\nThe index could not be cached: {err}"));
+                tip.push_str(&trf!("\nThe index could not be cached: {err}", "\n인덱스를 저장할 수 없습니다: {err}"));
             }
             if let Some(err) = s.refresh_error.as_ref().filter(|_| !s.refreshing) {
-                tip.push_str(&format!("\nRe-indexing failed, so these results may be out of date: {err}"));
+                tip.push_str(&trf!("\nRe-indexing failed, so these results may be out of date: {err}", "\n다시 인덱싱하지 못해 결과가 최신이 아닐 수 있습니다: {err}"));
                 (format!("{letter} ⚠"), Some(ui.visuals().warn_fg_color), tip)
             } else {
                 let mark = if s.refreshing { "⟳" } else { "✔" };
                 (format!("{letter} {mark}"), Some(Color32::from_rgb(90, 170, 90)), tip)
             }
         }
-        Phase::Failed(err) => (format!("{letter} ✖"), Some(ui.visuals().error_fg_color), format!("Indexing failed: {err}")),
+        Phase::Failed(err) => (format!("{letter} ✖"), Some(ui.visuals().error_fg_color), trf!("Indexing failed: {err}", "인덱싱 실패: {err}")),
     };
     let mut rt = RichText::new(text).small();
     if let Some(c) = color {
@@ -2241,10 +2359,26 @@ fn drive_chip(ui: &mut egui::Ui, s: &crate::indexer::VolumeStatus) {
 fn ago(t: SystemTime) -> String {
     let secs = t.elapsed().unwrap_or_default().as_secs();
     match secs {
-        0..=59 => "just now".into(),
-        60..=3599 => format!("{} min ago", secs / 60),
-        3600..=86_399 => format!("{} h ago", secs / 3600),
-        _ => format!("{} days ago", secs / 86_400),
+        0..=59 => tr("just now", "방금").into(),
+        60..=3599 => trf!("{} min ago", "{}분 전", secs / 60),
+        3600..=86_399 => trf!("{} h ago", "{}시간 전", secs / 3600),
+        _ => trf!("{} days ago", "{}일 전", secs / 86_400),
+    }
+}
+
+fn encode_theme(theme: egui::ThemePreference) -> &'static str {
+    match theme {
+        egui::ThemePreference::System => "system",
+        egui::ThemePreference::Light => "light",
+        egui::ThemePreference::Dark => "dark",
+    }
+}
+
+fn decode_theme(s: &str) -> egui::ThemePreference {
+    match s {
+        "light" => egui::ThemePreference::Light,
+        "dark" => egui::ThemePreference::Dark,
+        _ => egui::ThemePreference::System,
     }
 }
 
@@ -2274,6 +2408,11 @@ impl eframe::App for SomethingApp {
     /// then (the tray icon, indexing for the bar, closing) belongs here.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.window_visible = ctx.input(|i| i.viewport().visible() != Some(false) && i.viewport().minimized != Some(true));
+        // Hidden by now, so nothing flashes up when the window may be drawn again.
+        #[cfg(windows)]
+        if !self.start_hidden && ctx.input(|i| i.viewport().visible()) == Some(false) {
+            self.cloak = None;
+        }
         if !memory::refill() {
             // Tried again until there is memory for it.
             ctx.request_repaint_after(Duration::from_secs(1));
@@ -2331,12 +2470,18 @@ impl eframe::App for SomethingApp {
         self.editor_confirm_modal(&ctx);
         self.close_notice_modal(&ctx);
         self.was_typing_in = typing_in(&ctx);
+        #[cfg(windows)]
+        if std::mem::take(&mut self.start_hidden) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
         // Windows can ask before the next pass, right after the first character typed.
         self.update_session_end();
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string(KEY_EDITOR, editor_to_save(&self.editor, &actions::default_editor()).to_string());
+        storage.set_string(KEY_LANGUAGE, self.language.key().into());
+        storage.set_string(KEY_THEME, encode_theme(self.theme).into());
         storage.set_string(KEY_EXCLUDED, self.excluded.iter().collect());
         storage.set_string(KEY_MAX_AGE, self.max_age_minutes.to_string());
         storage.set_string(KEY_PREVIEW, if self.show_preview { "1" } else { "0" }.into());
@@ -2368,6 +2513,14 @@ impl eframe::App for SomethingApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn themes_are_stored_and_read_back() {
+        for theme in [egui::ThemePreference::System, egui::ThemePreference::Light, egui::ThemePreference::Dark] {
+            assert_eq!(decode_theme(encode_theme(theme)), theme);
+        }
+        assert_eq!(decode_theme("?"), egui::ThemePreference::System);
+    }
 
     /// A disk that took a drive's letter: the old disk's files stayed searchable, and a later
     /// re-index (F5, excluding and including the drive) used the old disk's serial.

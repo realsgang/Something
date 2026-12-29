@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The interface is available in Korean. It follows the language of the operating system; Settings
+  can choose Korean or English. Rare technical errors stay in English.
+- Theme: Settings can choose light, dark or the system's theme.
+- Start with Windows (Settings, off by default): Something then starts in the notification area
+  without opening its window.
 - Korean names are found while they are typed: initial consonants (`ㅂ`, `ㅂㅎㄱ`) and an unfinished
   last syllable (`보허`) both find `보험금`, in the main window and the quick search bar. Quoted and
   excluded (`!`) text still matches exactly.
