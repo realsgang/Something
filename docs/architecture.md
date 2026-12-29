@@ -387,7 +387,8 @@ the background thread) lives in `logic`, and these two parts work without the wi
   was exiting), it takes over at once.
 - **Bar** (`quick_bar.rs`) — a *deferred* viewport, which renders on its own; an immediate one only
   renders inside its parent's pass, which does not run for a hidden window. Its state is therefore
-  behind a mutex, and it has its own `Searcher`. The main window passes it each new index snapshot.
+  behind a mutex, and it has its own `Searcher`. The window is transparent and
+  larger than the card drawn in it, which leaves room for the shadow; a click there closes the bar. The main window passes it each new index snapshot.
   Showing and hiding use Win32 calls rather than viewport commands, so that winit's idea of the
   window stays consistent. Hiding happens on the bar's own thread (the hotkey thread only signals),
   because only then does Windows return the foreground to the previous window. It is queued with

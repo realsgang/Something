@@ -2640,6 +2640,11 @@ fn decode_sort(s: &str) -> Sort {
 }
 
 impl eframe::App for SomethingApp {
+    /// Shows around the card of the quick search bar. Panels cover all of the main window.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     /// Also runs while the window is hidden, when `ui` does not: everything that has to keep going
     /// then (the tray icon, indexing for the bar, closing) belongs here.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
