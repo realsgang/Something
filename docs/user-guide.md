@@ -248,7 +248,8 @@ Right-click a result, use the preview pane buttons, or the keyboard:
 | `Ctrl+S` | Save the file being edited |
 | `Ctrl+E` | Open in the external editor |
 | `Ctrl+Shift+C` | Copy the full path |
-| `Ctrl+F` / `Esc` | Focus the search box / clear it |
+| `Ctrl+F` | Focus the search box and select the query |
+| `Esc` | Close Settings or Help, otherwise the window, like its close button |
 | `Tab` | From the search box: move to the results. From the results: back to the search box, with the query selected |
 | `F1` | Search syntax and shortcuts |
 | `F2` | Toggle the preview pane (not while editing in it) |

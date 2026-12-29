@@ -30,6 +30,9 @@ All notable changes to this project are documented here. The format follows
   environment variable `ANYTHING_EDITOR` is now `SOMETHING_EDITOR`. Entries for 0.2.0 and earlier
   describe Anything.
 
+- `Esc` closes the main window, as its close button does: with quick search on, Something keeps
+  running in the notification area. It used to clear the search box. An open dialog, menu or text
+  field takes the key first. `Ctrl+F` now selects the query, so that typing replaces it.
 - The line below the results of the quick search bar is larger.
 - A click anywhere in a column header sorts by that column, not only one on its text. The Size
   header is right-aligned like the sizes below it.

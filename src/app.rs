@@ -1254,6 +1254,8 @@ impl SomethingApp {
             }
         }
         let editing_text = typing_in(ctx).is_some();
+        // Holding the key to close a dialog does not go on to close the window.
+        let esc_repeats = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Escape, repeat: true, .. })));
         let esc = take_escape(ctx, self.was_typing_in);
         let mut nav: isize = 0;
         let mut jump: Option<bool> = None; // Some(true) = end, Some(false) = start
@@ -1316,6 +1318,7 @@ impl SomethingApp {
         }
         // Not from Settings: its fields would lose the focus to the search box behind it.
         if find && !self.show_settings {
+            select_all_text(ctx, egui::Id::unique(SEARCH_BOX_ID), &self.query);
             self.focus_search = true;
         }
         // Run once the editor has taken this frame's typing (see `ui`): saving now would leave
@@ -1325,9 +1328,10 @@ impl SomethingApp {
             if self.show_help || self.show_settings {
                 self.show_help = false;
                 self.show_settings = false;
-            } else if !self.query.is_empty() {
-                self.query.clear();
-                self.submit_search();
+            } else if !esc_repeats {
+                // As its close button does. Typing replaces the query once the window is back.
+                select_all_text(ctx, egui::Id::unique(SEARCH_BOX_ID), &self.query);
+                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
             }
             self.focus_search = true;
         }
@@ -2205,7 +2209,8 @@ impl SomethingApp {
                         ("Ctrl+S", tr("save the file being edited", "편집 중인 파일 저장")),
                         ("Ctrl+E", tr("open in the external editor", "외부 편집기로 열기")),
                         ("Ctrl+Shift+C", tr("copy full path", "전체 경로 복사")),
-                        ("Ctrl+F / Esc", tr("focus the search box / clear it", "검색창으로 이동 / 검색창 비우기")),
+                        ("Ctrl+F", tr("focus the search box and select its text", "검색창으로 이동하고 검색어 선택")),
+                        ("Esc", tr("close the window", "창 닫기")),
                         ("Tab", tr("switch between the search box and the results", "검색창과 결과 사이 이동")),
                         ("F2", tr("toggle the preview pane", "미리 보기 창 켜기/끄기")),
                         ("F5", tr("re-index all drives", "모든 드라이브 다시 인덱싱")),
@@ -2908,6 +2913,30 @@ mod tests {
         }
         search(&mut app);
         assert!(app.answered.sort.folders_last);
+    }
+
+    #[test]
+    fn esc_closes_a_dialog_first_and_then_the_window() {
+        let mut app = app_showing(&["a1.txt"], "a");
+        let ctx = egui::Context::default();
+        let closes = |app: &mut SomethingApp, input| {
+            let mut output = ctx.run_ui(input, |_| {
+                app.handle_keys(&ctx);
+            });
+            output.textures_delta.clear();
+            output.viewport_output[&egui::ViewportId::ROOT].commands.contains(&egui::ViewportCommand::Close)
+        };
+        app.show_settings = true;
+        assert!(!closes(&mut app, press(Key::Escape)));
+        assert!(!app.show_settings);
+        assert!(!closes(&mut app, press(Key::Escape)), "the key is still held");
+        let mut release = press(Key::Escape);
+        if let egui::Event::Key { pressed, .. } = &mut release.events[0] {
+            *pressed = false;
+        }
+        assert!(!closes(&mut app, release));
+        assert!(closes(&mut app, press(Key::Escape)));
+        assert_eq!(app.query, "a");
     }
 
     fn tab() -> egui::RawInput {
