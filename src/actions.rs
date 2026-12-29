@@ -33,13 +33,13 @@ pub fn in_background(
 
 /// COM initialised on the current thread until dropped.
 #[cfg(windows)]
-struct ComApartment {
+pub(crate) struct ComApartment {
     entered: bool,
 }
 
 #[cfg(windows)]
 impl ComApartment {
-    fn enter() -> ComApartment {
+    pub(crate) fn enter() -> ComApartment {
         use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
         // SAFETY: plain call; a success (including S_FALSE) is balanced by `CoUninitialize` in drop.
         let hr = unsafe { CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32) };

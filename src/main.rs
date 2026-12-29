@@ -7,6 +7,7 @@ mod autostart;
 mod hangul;
 mod hotkey;
 mod i18n;
+mod icons;
 mod index;
 mod indexer;
 mod memory;

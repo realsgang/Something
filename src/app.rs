@@ -4,6 +4,7 @@ use crate::actions;
 #[cfg(windows)]
 use crate::autostart;
 use crate::i18n::{Language, tr};
+use crate::icons::{IconStyle, Icons};
 use crate::trf;
 use crate::hotkey::{self, Background, BarSignals, DEFAULT_HOTKEY, Hotkey};
 use crate::index::{ATTR_HIDDEN, ATTR_SYSTEM, Index, SortKey, Source, data_dir};
@@ -42,6 +43,7 @@ const KEY_QUICK_SEARCH: &str = "quick_search";
 const KEY_HOTKEY: &str = "quick_search_hotkey";
 const KEY_LANGUAGE: &str = "language";
 const KEY_THEME: &str = "theme";
+const KEY_ICONS: &str = "icons";
 const KEY_CLOSE_NOTICE_SHOWN: &str = "close_notice_shown";
 /// Upper end of the "re-index when older than" setting: one week.
 const MAX_AGE_LIMIT_MINUTES: u64 = 10_080;
@@ -331,6 +333,7 @@ pub struct SomethingApp {
     quitting: bool,
 
     quick_bar: Arc<Mutex<QuickBar>>,
+    icons: Arc<Icons>,
     bar_signals: Arc<BarSignals>,
     /// Queries the bar hands over to this window.
     from_bar: crossbeam_channel::Receiver<String>,
@@ -448,8 +451,10 @@ impl SomethingApp {
         let bar_signals = Arc::new(BarSignals::default());
         let (to_main, from_bar) = crossbeam_channel::unbounded();
         let shell_errors = std::sync::mpsc::channel();
+        let icons = Icons::new(IconStyle::from_key(&get(KEY_ICONS).unwrap_or_default()), indexer.elevated);
         let quick_bar = Arc::new(Mutex::new(QuickBar::new(
             cc.egui_ctx.clone(),
+            Arc::clone(&icons),
             Arc::clone(&bar_signals),
             to_main,
             shell_errors.0.clone(),
@@ -496,6 +501,7 @@ impl SomethingApp {
             session_end: SessionEnd::watch(cc),
             quitting: false,
             quick_bar,
+            icons,
             bar_signals,
             from_bar,
             background: None,
@@ -1616,8 +1622,12 @@ impl SomethingApp {
                     let dim = e.attrs & (ATTR_HIDDEN | ATTR_SYSTEM) != 0;
 
                     row.col(|ui| {
-                        let icon = if e.is_dir() { "🗀" } else { "🗋" };
-                        let mut text = RichText::new(format!("{icon} {}", v.name(hit.idx)));
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
+                        let color = if dim { weak } else { ui.visuals().text_color() };
+                        let item = (v.name(hit.idx), e.is_dir());
+                        self.icons.paint(ui.painter(), rect, item, || Some(v.full_path(hit.idx)), color, dim);
+                        let mut text = RichText::new(v.name(hit.idx));
                         if dim {
                             text = text.color(weak);
                         }
@@ -1840,7 +1850,7 @@ impl SomethingApp {
                     }
                 });
             } else {
-                show_content(ui, &mut p.content);
+                show_content(ui, &mut p.content, &self.icons);
             }
         } else if self.preview_request.is_some() {
             ui.weak(tr("Loading preview…", "미리 보기를 불러오는 중…"));
@@ -2023,6 +2033,17 @@ impl SomethingApp {
                         }
                     });
                     ui.end_row();
+                    // Elsewhere there are only the simple ones.
+                    if cfg!(windows) {
+                        ui.label(tr("Icons", "아이콘"));
+                        ui.horizontal(|ui| {
+                            let mut style = self.icons.style();
+                            ui.selectable_value(&mut style, IconStyle::System, tr("Windows icons", "실제 아이콘"));
+                            ui.selectable_value(&mut style, IconStyle::Simple, tr("Simple icons", "단순 아이콘"));
+                            self.icons.set_style(style);
+                        });
+                        ui.end_row();
+                    }
                 });
                 ui.add_space(10.0);
 
@@ -2223,7 +2244,7 @@ impl SomethingApp {
     }
 }
 
-fn show_content(ui: &mut egui::Ui, content: &mut Content) {
+fn show_content(ui: &mut egui::Ui, content: &mut Content, icons: &Icons) {
     // Uploaded once; the texture is freed when the preview is replaced.
     if let Content::Image(image) = content
         && let Some(pixels) = image.pixels.take()
@@ -2262,7 +2283,14 @@ fn show_content(ui: &mut egui::Ui, content: &mut Content) {
             ui.weak(trf!("{} items", "{}개 항목", group_digits(*total)));
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 for (is_dir, name) in entries {
-                    ui.label(format!("{} {name}", if *is_dir { "🗀" } else { "🗋" }));
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
+                        if ui.is_rect_visible(rect) {
+                            icons.paint(ui.painter(), rect, (name.as_str(), *is_dir), || None, ui.visuals().text_color(), false);
+                        }
+                        ui.label(name);
+                    });
                 }
                 if *total > entries.len() {
                     ui.weak(trf!("… {} more", "… 외 {}개", total - entries.len()));
@@ -2505,6 +2533,7 @@ impl eframe::App for SomethingApp {
         storage.set_string(KEY_EDITOR, editor_to_save(&self.editor, &actions::default_editor()).to_string());
         storage.set_string(KEY_LANGUAGE, self.language.key().into());
         storage.set_string(KEY_THEME, encode_theme(self.theme).into());
+        storage.set_string(KEY_ICONS, self.icons.style().key().into());
         storage.set_string(KEY_EXCLUDED, self.excluded.iter().collect());
         storage.set_string(KEY_MAX_AGE, self.max_age_minutes.to_string());
         storage.set_string(KEY_PREVIEW, if self.show_preview { "1" } else { "0" }.into());

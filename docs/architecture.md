@@ -13,6 +13,7 @@
 | `src/indexer.rs` | Drive discovery and background (re)indexing per drive |
 | `src/memory.rs` | Running out of memory without ending the process: allocations that report it, and the global allocator with its reserve |
 | `src/search.rs` | Query language, parallel filtering, cross-drive merge, background searcher |
+| `src/icons.rs` | File icons: Windows' own (`SHGetFileInfoW`), loaded on threads and cached, or simple glyphs by kind |
 | `src/i18n.rs` | The language of the interface; `tr` and `trf!` take the English and the Korean text side by side |
 | `src/autostart.rs` | Starting with Windows (the user's `Run` registry key), and keeping the first frame off the screen then |
 | `src/hangul.rs` | Patterns for Korean text: initial consonants and syllables still being typed |
@@ -336,6 +337,11 @@ when new results or a new index arrive: a request carries the selected item, and
 its row, as looking through millions of results would hold up the UI thread. If the selection has
 changed meanwhile, the results go back to the searcher for the new item before they are shown.
 Release builds use the Windows GUI subsystem (no console).
+
+Windows' file icons are asked for once per extension, without touching the disk; only `.exe`, `.lnk`,
+`.ico` and `.scr` files are read for an icon of their own, unless they are only in the cloud or
+Something runs as administrator. A second thread reads those, as a shortcut to an unreachable drive
+can hang; until it answers, the icon of the type is shown.
 
 The fonts bundled with `egui` cover Latin, Greek and Cyrillic. For other characters, `eframe`'s
 `system_fonts` feature looks up an installed font when one is first drawn (DirectWrite on Windows,

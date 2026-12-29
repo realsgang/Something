@@ -270,6 +270,9 @@ them to the external editor, since those would act on a different item.
 **File → Settings…**
 
 - **Theme** — light, dark, or whichever the system uses.
+- **Icons** (Windows) — *Windows icons* are those Explorer shows: of the program that opens the file,
+  and programs' and shortcuts' own. *Simple icons* have one colour and tell documents, pictures,
+  videos, music, archives and programs apart; folders are yellow.
 - **Language** — Korean, English, or the language of the system. Rare technical errors are always
   in English.
 - **Start with Windows** (Windows, off by default) — starts Something in the notification area when

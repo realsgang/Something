@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- File icons (Windows): results, the quick search bar and folder previews show the icons Explorer
+  shows. Settings can choose simple one-colour icons by kind of file instead (document, picture,
+  video, music, archive, program), with yellow folders; Linux and macOS always show those.
 - The interface is available in Korean. It follows the language of the operating system; Settings
   can choose Korean or English. Rare technical errors stay in English.
 - Theme: Settings can choose light, dark or the system's theme.

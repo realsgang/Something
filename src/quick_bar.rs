@@ -12,6 +12,7 @@ use crate::hotkey::{self, BarRequest, BarSignals};
 use crate::i18n::tr;
 use crate::trf;
 use crate::index::{ATTR_HIDDEN, ATTR_SYSTEM, Index, VolumeIndex, fold_case};
+use crate::icons::Icons;
 use crate::search::{Hit, SearchOptions, Searcher, Sort};
 use crate::util::{group_digits, win32_alias};
 use crossbeam_channel::Sender;
@@ -190,6 +191,7 @@ enum Command {
 
 pub struct QuickBar {
     ctx: egui::Context,
+    icons: Arc<Icons>,
     index: Index,
     query: String,
     searcher: Searcher,
@@ -226,6 +228,7 @@ pub struct QuickBar {
 impl QuickBar {
     pub fn new(
         ctx: egui::Context,
+        icons: Arc<Icons>,
         signals: Arc<BarSignals>,
         to_main: Sender<String>,
         shell_errors: std::sync::mpsc::Sender<String>,
@@ -233,6 +236,7 @@ impl QuickBar {
         let repaint = ctx.clone();
         QuickBar {
             ctx,
+            icons,
             index: Index::default(),
             query: String::new(),
             searcher: Searcher::with_ranker(
@@ -448,10 +452,11 @@ impl QuickBar {
             (visuals.strong_text_color(), visuals.weak_text_color())
         };
         let v = self.shown.volume(hit.vol);
-        let icon = if v.entry(hit.idx).is_dir() { "🗀" } else { "🗋" };
         let painter = ui.painter().with_clip_rect(rect.shrink2(egui::vec2(8.0, 0.0)));
         let left = rect.left() + 10.0;
-        painter.text(egui::pos2(left, rect.center().y), Align2::LEFT_CENTER, icon, FontId::proportional(20.0), weak);
+        let square = egui::Rect::from_center_size(egui::pos2(left + 11.0, rect.center().y), egui::Vec2::splat(24.0));
+        let item = (v.name(hit.idx), v.entry(hit.idx).is_dir());
+        self.icons.paint(&painter, square, item, || Some(v.full_path(hit.idx)), weak, false);
         let text_left = left + 30.0;
         painter.text(
             egui::pos2(text_left, rect.top() + 13.0),
@@ -736,7 +741,7 @@ mod tests {
         let (index, hits) = index(&[("code.exe", 0), ("code.txt", 0)]);
         let (to_main, _) = crossbeam_channel::unbounded();
         let (errors, _) = std::sync::mpsc::channel();
-        let mut bar = QuickBar::new(egui::Context::default(), Arc::default(), to_main, errors);
+        let mut bar = QuickBar::new(egui::Context::default(), Icons::new(crate::icons::IconStyle::Simple, false), Arc::default(), to_main, errors);
         bar.index = index.clone();
         bar.shown = index;
         bar.total = hits.len();
