@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-30
+
 ### 추가
 
 - 설정 → 인덱스에 **빠른 NTFS 인덱싱 항상 사용**이 생겼습니다(Windows). 켤 때 관리자 권한을 한 번만 허용하면
@@ -961,7 +963,8 @@
   saved to the cache) and lock the real helper out. Anything now checks that the connected
   process is the helper it started, disconnects anyone else and keeps waiting for the helper.
 
-[Unreleased]: https://github.com/realsgang/Something/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/realsgang/Something/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/realsgang/Something/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/realsgang/Something/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/realsgang/Something/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/realsgang/Something/compare/v0.2.0...v0.3.0
