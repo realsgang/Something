@@ -1536,7 +1536,9 @@ impl SomethingApp {
             return;
         }
 
-        let row_height = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
+        // Whole pixels: rows of a fractional height shift against each other as the list scrolls.
+        let pixels = ui.ctx().pixels_per_point();
+        let row_height = ((ui.text_style_height(&egui::TextStyle::Body) + 6.0) * pixels).ceil() / pixels;
         self.visible_rows = ((ui.available_height() - 24.0) / row_height).max(1.0) as usize;
         let mut clicked: Option<usize> = None;
         let mut double_clicked = false;
@@ -1554,6 +1556,9 @@ impl SomethingApp {
             .column(Column::initial(420.0).at_least(80.0).clip(true))
             .column(Column::initial(90.0).at_least(60.0))
             .column(Column::remainder().at_least(120.0))
+            // An animation restarts with every repeat of a held arrow key, so the list would trail
+            // behind the selection.
+            .animate_scrolling(false)
             .min_scrolled_height(0.0);
         if self.scroll_to_selected {
             if let Some(row) = self.selected_row {

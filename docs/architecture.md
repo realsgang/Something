@@ -329,7 +329,8 @@ is no memory for, after another try without the cached lists. If the thread is g
 ## UI
 
 `egui`/`eframe` (OpenGL backend). The results table (`egui_extras::TableBuilder`) only lays out
-visible rows, so millions of results scroll smoothly. Selection is remembered by path and restored
+visible rows, so millions of results scroll smoothly. It follows the selection without egui's
+scroll animation, which would restart with every repeat of a held arrow key. Selection is remembered by path and restored
 when new results or a new index arrive: a request carries the selected item, and the searcher finds
 its row, as looking through millions of results would hold up the UI thread. If the selection has
 changed meanwhile, the results go back to the searcher for the new item before they are shown.
