@@ -1,59 +1,57 @@
-# Changelog
+# 변경 기록
 
-All notable changes to this project are documented here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
-[Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
+이 프로젝트의 주요 변경을 모두 여기에 적습니다. 형식은
+[Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따르고, 버전은
+[유의적 버전 2.0.0](https://semver.org/lang/ko/spec/v2.0.0.html)을 따릅니다.
+
+0.2.0과 그 이전은 원본 [Anything](https://github.com/PierrunoYT/Anything)의 기록이며 영어 원문 그대로입니다.
 
 ## [Unreleased]
 
 ## [0.3.0] - 2026-12-29
 
-### Added
+### 추가
 
-- Web search from the quick search bar: `Alt+Enter` opens the browser and searches for the text.
-  Settings chooses between Google (the default), Naver, Daum, Bing and YouTube, and can add others.
-- Google's suggestions in the quick search bar, below the results, while Google is the search engine.
-  What is typed is sent to Google for them, except paths and search operators; Settings can turn
-  them off.
-- A hotkey that opens the main window from anywhere (Windows; Settings, none by default). Pressed
-  while that window is in front, it closes it, as `Esc` does.
-- File icons (Windows): results, the quick search bar and folder previews show the icons Explorer
-  shows. Settings can choose simple one-colour icons by kind of file instead (document, picture,
-  video, music, archive, program), with yellow folders; Linux and macOS always show those.
-- The interface is available in Korean. It follows the language of the operating system; Settings
-  can choose Korean or English. Rare technical errors stay in English.
-- Theme: Settings can choose light, dark or the system's theme.
-- Start with Windows (Settings, off by default): Something then starts in the notification area
-  without opening its window.
-- Ignore folder sizes when sorting by size (the 🗀 toggle next to the search box, and the Search
-  menu; off by default): files are sorted by size and folders come after them.
-- Korean names are found while they are typed: initial consonants (`ㅂ`, `ㅂㅎㄱ`) and an unfinished
-  last syllable (`보허`) both find `보험금`, in the main window and the quick search bar. Quoted and
-  excluded (`!`) text still matches exactly.
+- 한글 이름을 입력하는 도중에 찾습니다. 초성(`ㅂ`, `ㅂㅎㄱ`)만 치거나 마지막 글자를 다 치지 않아도(`보허`)
+  메인 창과 빠른 검색창 모두에서 `보험금`을 찾습니다. 따옴표로 묶은 말과 제외하는 말(`!`)은 쓴 그대로만
+  찾습니다.
+- 한국어 화면. 운영 체제의 언어를 따르며, 설정에서 한국어나 영어를 고를 수 있습니다. 드물게 나오는 기술적인
+  오류는 영어로 나옵니다.
+- 테마. 설정에서 밝게, 어둡게, 시스템 설정 중에서 고릅니다.
+- 빠른 검색창의 웹 검색. `Alt+Enter`를 누르면 입력한 말을 브라우저에서 검색합니다. 설정에서 Google(기본값),
+  네이버, 다음, Bing, 유튜브 중에서 고르거나 직접 추가할 수 있습니다.
+- 빠른 검색창의 구글 예상 검색어. 검색 엔진이 구글이면 결과 아래에 나옵니다. 이를 위해 입력한 말이 구글로
+  전송되며, 경로와 검색 연산자가 든 말은 보내지 않습니다. 설정에서 끌 수 있습니다.
+- 어디서나 메인 창을 여는 단축키(Windows, 설정에서 정하며 기본은 없음). 메인 창이 맨 앞에 있을 때 누르면
+  `Esc`처럼 창을 닫습니다.
+- 파일 아이콘(Windows). 결과와 빠른 검색창, 폴더 미리 보기에 탐색기와 같은 아이콘이 나옵니다. 설정에서 종류별
+  한 가지 색의 단순 아이콘(문서, 사진, 영상, 음악, 압축, 실행 파일, 노란색 폴더)으로 바꿀 수 있습니다. Linux와
+  macOS에서는 항상 단순 아이콘을 씁니다.
+- Windows 시작 시 자동 실행(설정, 기본은 꺼짐). 창을 열지 않고 알림 영역에서 시작합니다.
+- 크기 정렬 시 폴더 크기 무시(검색창 옆의 🗀 버튼과 검색 메뉴, 기본은 꺼짐). 파일을 크기순으로 놓고 폴더는 그
+  뒤에 놓습니다.
 
-### Changed
+### 변경
 
-- This fork of [Anything](https://github.com/PierrunoYT/Anything) is now called Something: the
-  program, installers, settings, data folder and installer id have their own names, so it can be
-  installed next to Anything. Settings and indexes of Anything are not taken over. The
-  environment variable `ANYTHING_EDITOR` is now `SOMETHING_EDITOR`. Entries for 0.2.0 and earlier
-  describe Anything.
-- Settings are on three tabs: General, Index and Quick search.
-- `Esc` closes the main window, as its close button does: with quick search on, Something keeps
-  running in the notification area. It used to clear the search box. An open dialog, menu or text
-  field takes the key first. `Ctrl+F` now selects the query, so that typing replaces it.
-- The quick search bar has a new look in light and dark: a grey outline, a magnifying glass, larger
-  text and rows, and a clearer selection. Long names and paths end in "…".
-- The line below the results of the quick search bar is larger, and shows the number of results on
-  the left and the keys on the right.
-- A click anywhere in a column header sorts by that column, not only one on its text. The Size
-  header is right-aligned like the sizes below it.
+- [Anything](https://github.com/PierrunoYT/Anything)의 포크인 이 프로그램의 이름이 Something으로 바뀌었습니다.
+  프로그램, 설치 파일, 설정, 데이터 폴더, 설치 프로그램 ID가 따로 있어서 Anything과 함께 설치할 수 있습니다.
+  Anything의 설정과 인덱스는 가져오지 않습니다. 환경 변수 `ANYTHING_EDITOR`는 `SOMETHING_EDITOR`로
+  바뀌었습니다.
+- 설정이 일반, 인덱스, 빠른 검색의 세 탭으로 나뉘었습니다.
+- `Esc`를 누르면 닫기 버튼처럼 메인 창이 닫힙니다. 빠른 검색이 켜져 있으면 Something은 알림 영역에서 계속
+  실행됩니다. 전에는 검색어를 지웠습니다. 열린 대화 상자, 메뉴, 입력칸이 있으면 그것에 먼저 적용됩니다.
+  `Ctrl+F`를 누르면 검색어가 선택되어 바로 새로 입력할 수 있습니다.
+- 빠른 검색창의 디자인이 밝은 테마와 어두운 테마 모두 새로워졌습니다. 회색 테두리와 돋보기가 생겼고, 글자와
+  줄이 커졌으며, 선택한 줄이 더 잘 보입니다. 긴 이름과 경로는 "…"로 끝납니다.
+- 빠른 검색창의 결과 아래 줄이 커졌고, 왼쪽에 결과 개수, 오른쪽에 쓸 수 있는 키를 보여줍니다.
+- 열 제목의 글자뿐 아니라 칸 어디를 눌러도 그 열로 정렬됩니다. 크기 제목은 아래의 크기처럼 오른쪽에
+  맞췄습니다.
 
-### Fixed
+### 수정
 
-- Korean, Japanese, Chinese and other characters that the bundled fonts lack no longer show as
-  boxes: they are drawn with the fonts installed on the computer.
-- Holding an arrow key scrolls the results row by row. The list used to slide behind the selection.
+- 한글, 일본어, 중국어 등 내장 글꼴에 없는 글자가 더 이상 네모로 나오지 않습니다. 컴퓨터에 설치된 글꼴로
+  보여줍니다.
+- 방향키를 누르고 있으면 결과가 한 줄씩 바로 움직입니다. 전에는 목록이 선택한 줄보다 늦게 밀려 움직였습니다.
 
 ## [0.2.0] - 2026-12-23
 

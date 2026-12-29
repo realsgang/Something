@@ -14,7 +14,9 @@
 ## Changelog and versioning
 - Keep a changelog in `CHANGELOG.md` following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/):
   record every user-visible change under `## [Unreleased]` in the matching section
-  (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`).
+  (`추가` Added, `변경` Changed, `지원 중단 예정` Deprecated, `제거` Removed, `수정` Fixed, `보안` Security).
+- Write the changelog in Korean, for users: its section becomes the notes of the GitHub release.
+  Keep the `## [X.Y.Z] - YYYY-MM-DD` headings as they are; the release workflow looks for them.
 - Version with [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) (`MAJOR.MINOR.PATCH`):
   MAJOR for breaking changes, MINOR for backward-compatible features, PATCH for backward-compatible fixes.
 - On release, move `[Unreleased]` entries to `## [X.Y.Z] - YYYY-MM-DD`, bump `version` in `Cargo.toml`

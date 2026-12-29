@@ -136,7 +136,7 @@ cargo build --release
 
 - [사용 설명서](docs/user-guide.md): 창, 검색 문법, 편집, 단축키, 설정
 - [구조](docs/architecture.md)(영어): 색인 구조, MFT 읽기, 검색 엔진
-- [변경 기록](CHANGELOG.md)(영어)
+- [변경 기록](CHANGELOG.md)
 - [진행 기록](progress.md)
 
 ## 개발
