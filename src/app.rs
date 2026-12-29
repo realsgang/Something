@@ -351,6 +351,7 @@ pub struct SomethingApp {
     /// What the context menu, if one is open, was opened on.
     row_menu: Option<RowMenu>,
     scroll_to_selected: bool,
+    scroll_to_top: bool,
     visible_rows: usize,
 
     show_preview: bool,
@@ -542,6 +543,7 @@ impl SomethingApp {
             last_clicked: None,
             row_menu: None,
             scroll_to_selected: false,
+            scroll_to_top: false,
             visible_rows: 20,
             show_preview,
             preview: None,
@@ -729,7 +731,7 @@ impl SomethingApp {
                 self.allow_close = true;
                 ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
             }
-            CloseStep::Hide => ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(false)),
+            CloseStep::Hide => self.hide_window(ctx),
             CloseStep::NoticeThenHide => self.close_notice = true,
         }
     }
@@ -777,8 +779,30 @@ impl SomethingApp {
         }
     }
 
-    /// Closes the window for Esc and its hotkey, as its close button does. Typing replaces the
-    /// query once the window is back.
+    /// However it was closed, the window comes back with an empty search.
+    fn hide_window(&mut self, ctx: &egui::Context) {
+        self.reset_search();
+        ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(false));
+    }
+
+    /// Empties the search box and lets go of the selection. Searches at once, though the window is
+    /// going away: when it is back, it must not show the old results first.
+    fn reset_search(&mut self) {
+        self.query.clear();
+        self.selected_item = None;
+        self.restore_selection(None);
+        // `restore_selection` leaves the preview alone when nothing was selected.
+        if !self.pane_locked() {
+            self.preview = None;
+            self.preview_request = None;
+        }
+        self.scroll_to_selected = false;
+        self.scroll_to_top = true;
+        self.start_search();
+    }
+
+    /// Closes the window for Esc and its hotkey, as its close button does. If it stays open after
+    /// all (unsaved changes), typing replaces the query.
     fn close_by_key(&mut self, ctx: &egui::Context) {
         select_all_text(ctx, egui::Id::unique(SEARCH_BOX_ID), &self.query);
         ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
@@ -947,12 +971,16 @@ impl SomethingApp {
         }
 
         if self.needs_search && self.window_visible {
-            self.needs_search = false;
-            self.searching = true;
-            self.submitted = Searched { query: self.query.clone(), options: self.options, sort: self.sort };
-            let select = self.selected_item.clone();
-            self.latest_generation = self.searcher.submit_selecting(self.index.clone(), &self.query, self.options, self.sort, select);
+            self.start_search();
         }
+    }
+
+    fn start_search(&mut self) {
+        self.needs_search = false;
+        self.searching = true;
+        self.submitted = Searched { query: self.query.clone(), options: self.options, sort: self.sort };
+        let select = self.selected_item.clone();
+        self.latest_generation = self.searcher.submit_selecting(self.index.clone(), &self.query, self.options, self.sort, select);
     }
 
     /// Selects the previously selected item in the new results, where the searcher found it in
@@ -1703,6 +1731,9 @@ impl SomethingApp {
                 table = table.scroll_to_row(row, None);
             }
             self.scroll_to_selected = false;
+        }
+        if std::mem::take(&mut self.scroll_to_top) {
+            table = table.vertical_scroll_offset(0.0);
         }
 
         let sort = self.sort;
@@ -3169,6 +3200,26 @@ mod tests {
             assert!(commands.contains(&egui::ViewportCommand::Focus), "{commands:?}");
             assert!(!commands.contains(&egui::ViewportCommand::Close), "{commands:?}");
         }
+    }
+
+    #[test]
+    fn a_closed_window_comes_back_with_an_empty_search() {
+        let mut app = app_showing(&["a1.txt", "b1.txt"], "a");
+        let ctx = egui::Context::default();
+        app.request_select(0);
+        assert_eq!((app.hits.len(), app.selected_row), (1, Some(0)));
+
+        app.hide_window(&ctx);
+        // The results are ready before the window is shown again.
+        app.window_visible = false;
+        let start = Instant::now();
+        while app.searching {
+            app.poll();
+            assert!(start.elapsed() < Duration::from_secs(10), "the search never answered");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!((app.query.as_str(), app.hits.len(), app.selected_row), ("", 2, None));
+        assert!(app.preview.is_none() && app.preview_request.is_none());
     }
 
     #[test]
