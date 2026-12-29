@@ -155,6 +155,7 @@ Terms separated by spaces must all match. Matching is case-insensitive unless **
 | --- | --- |
 | `foo bar` | names containing `foo` and `bar` |
 | `"foo bar"` | names containing the exact text `foo bar` |
+| `ㅂㅎㄱ`, `보허` | Korean initial consonants, or a syllable still being typed: both find `보험금` |
 | `!foo` | names not containing `foo` |
 | `foo\|bar` | names containing `foo` or `bar` |
 | `*.rs`, `a?c` | wildcards, matched against the whole name: `*` is any text, `?` is one character |
@@ -176,6 +177,12 @@ text, so `"!draft"` searches for `!draft`; `|`, `*` and `?` outside them keep th
 
 Accented letters match however the name stores them: a file from a Mac may hold `ü` as `u` and a
 separate `¨`, and typing `ü` finds it. Regular expressions see the name exactly as it is stored.
+
+Korean names are found while you type them. A consonant on its own stands for any syllable that
+starts with it, and the last syllable of a term may be unfinished, so `ㅂ`, `보`, `보허` and `보험ㄱ`
+all find `보험금`. In the quick search bar, names that contain exactly what you typed come first.
+Quoted text (`"보허"`), excluded text (`!보허`), wildcards and regular expressions match Hangul only
+as it is written.
 
 ## Reading and editing files
 

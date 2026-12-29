@@ -3,6 +3,7 @@
 
 mod actions;
 mod app;
+mod hangul;
 mod hotkey;
 mod index;
 mod indexer;

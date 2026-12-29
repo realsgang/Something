@@ -4,6 +4,8 @@
 //! - `foo bar`         names containing both `foo` and `bar`
 //! - `"foo bar"`       literal text with a space; `!`, `|`, `*`, `?` and prefixes work outside
 //!   the quotes (`"a b"|c`, `*"a b"*.pdf`)
+//! - `보허`, `ㅂㅎㄱ`    unfinished Hangul and initial consonants find `보험금` (see [`hangul`]),
+//!   except in quotes and after `!`
 //! - `!foo`            names not containing `foo`
 //! - `foo|bar`         names containing `foo` or `bar`
 //! - `*.rs`, `a?c`     wildcards match the whole name (`*` any text, `?` one character)
@@ -16,6 +18,7 @@
 //! - `regex:^a.*z$`    regular expression on the name
 //! - `path:foo`        force a term to match the full path
 
+use crate::hangul;
 use crate::index::{Index, SortKey, VolumeIndex, compose, fold_case, thread_count};
 use crate::memory::{OutOfMemory, try_filled, try_push, try_room};
 use crate::util::{
@@ -84,6 +87,8 @@ impl Cmp {
 enum Test {
     /// Boxed: a finder is several times larger than every other test.
     Text { finder: Box<memmem::Finder<'static>>, path: bool },
+    /// Like `Text`, for Korean text that may be unfinished (see [`hangul::pattern`]).
+    Hangul { re: Regex, path: bool },
     /// Like `Text`, matched against the lowercased names or paths unless Match case is on.
     Wildcard { re: Regex, path: bool },
     Regex { re: Regex, path: bool },
@@ -153,7 +158,7 @@ impl Query {
                     term = value;
                 }
             }
-            let alts = parse_term(term, opts, case)?;
+            let alts = parse_term(term, opts, case, negate)?;
             if !alts.is_empty() {
                 clauses.push(Clause { alts, kind, negate });
             } else if let Some(t) = kind {
@@ -170,7 +175,13 @@ impl Query {
     /// Whether some test looks at full paths rather than names.
     fn uses_path(&self) -> bool {
         self.clauses.iter().flat_map(|c| &c.alts).any(|t| {
-            matches!(t, Test::Text { path: true, .. } | Test::Wildcard { path: true, .. } | Test::Regex { path: true, .. })
+            matches!(
+                t,
+                Test::Text { path: true, .. }
+                    | Test::Hangul { path: true, .. }
+                    | Test::Wildcard { path: true, .. }
+                    | Test::Regex { path: true, .. }
+            )
         })
     }
 }
@@ -254,7 +265,8 @@ fn tokenize(text: &str) -> Vec<Token> {
     tokens
 }
 
-fn parse_term(term: Term, opts: SearchOptions, case: bool) -> Result<Vec<Test>, String> {
+/// `exact` finds Hangul only as it is written.
+fn parse_term(term: Term, opts: SearchOptions, case: bool, exact: bool) -> Result<Vec<Test>, String> {
     let mut path = opts.match_path;
     let mut names = term;
     if let Some((prefix, value)) = term.split_prefix() {
@@ -284,17 +296,24 @@ fn parse_term(term: Term, opts: SearchOptions, case: bool) -> Result<Vec<Test>, 
             _ => {}
         }
     }
-    names.alternatives().map(|a| plain_test(a, path, case)).collect()
+    names.alternatives().map(|a| plain_test(a, path, case, exact)).collect()
 }
 
 /// Text or wildcards to find in names, or in full paths when `path` or when there is a separator
-/// in it. On Windows a `/` stands for `\`, quoted or not.
-fn plain_test(term: Term, path: bool, case: bool) -> Result<Test, String> {
+/// in it. On Windows a `/` stands for `\`, quoted or not. Hangul may be unfinished, unless `exact`
+/// or some of the term is quoted: excluding more than what was typed would hide files unasked.
+fn plain_test(term: Term, path: bool, case: bool, exact: bool) -> Result<Test, String> {
     let path = path || native_separators(term.text).contains(SEP);
     if term.find_operator(&['*', '?']).is_some() {
         return Ok(Test::Wildcard { re: wildcard_regex(term, case)?, path });
     }
     let needle = literal(term.text, case);
+    if !exact
+        && !term.quoted.contains(&true)
+        && let Some(re) = hangul::pattern(&needle)
+    {
+        return Ok(Test::Hangul { re, path });
+    }
     Ok(Test::Text { finder: Box::new(memmem::Finder::new(needle.as_bytes()).into_owned()), path })
 }
 
@@ -554,6 +573,11 @@ impl Query {
     fn test(&self, test: &Test, v: &VolumeIndex, idx: u32, scratch: &mut Scratch) -> bool {
         match test {
             Test::Text { finder, path } => finder.find(self.haystack(*path, v, idx, scratch).as_bytes()).is_some(),
+            Test::Hangul { re, path } => {
+                let text = self.haystack(*path, v, idx, scratch);
+                // Most names are ASCII, and ruled out much faster this way.
+                !text.is_ascii() && re.is_match(&text)
+            }
             Test::Wildcard { re, path } => re.is_match(&self.haystack(*path, v, idx, scratch)),
             Test::Regex { re, path } => {
                 if *path {
@@ -1514,6 +1538,29 @@ mod tests {
         assert_eq!(any("regex:\"^(foo|baz) \""), ["foo bar.txt", "baz qux.md"]);
         // `|` is not allowed in Windows file names, but in others it is.
         assert_eq!(found(&["a|b", "a", "b"], "\"a|b\"", SearchOptions::default()), ["a|b"]);
+    }
+
+    /// Korean names are found while they are being typed, not only once a syllable is complete.
+    #[test]
+    fn unfinished_hangul_finds_names() {
+        let files = ["보험금.pdf", "2026_보험금청구서_01.jpg", "보조.txt", "report.txt"];
+        for case in [false, true] {
+            let opts = SearchOptions { match_case: case, ..Default::default() };
+            let any = |text| found(&files, text, opts);
+            assert_eq!(any("ㅂ"), files[..3]);
+            for text in ["ㅂㅎ", "보허", "보험ㄱ", "path:보허", "보허 !조", "보허|없음", "file:보허"] {
+                assert_eq!(any(text), files[..2], "{text}");
+            }
+            assert_eq!(any("보허 .jpg"), files[1..2]);
+            // Quoted or excluded, text is only what was typed.
+            assert_eq!(any("\"보허\""), Vec::<&str>::new());
+            assert_eq!(any("!보허"), files);
+            assert_eq!(any("!보험"), files[2..]);
+        }
+        // A name from a Mac holds each syllable in parts.
+        let mac = ["\u{1107}\u{1169}\u{1112}\u{1165}\u{11b7}.txt"];
+        assert_eq!(found(&mac, "보허", SearchOptions::default()), mac);
+        assert_eq!(found(&mac, "ㅂㅎ", SearchOptions::default()), mac);
     }
 
     /// `[ ]` and `{ }` had a meaning in wildcard terms that nothing documented.

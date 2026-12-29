@@ -13,6 +13,7 @@
 | `src/indexer.rs` | Drive discovery and background (re)indexing per drive |
 | `src/memory.rs` | Running out of memory without ending the process: allocations that report it, and the global allocator with its reserve |
 | `src/search.rs` | Query language, parallel filtering, cross-drive merge, background searcher |
+| `src/hangul.rs` | Patterns for Korean text: initial consonants and syllables still being typed |
 | `src/quick_bar.rs` | The quick search bar: its window, its own searcher, launcher-style ranking of the hits |
 | `src/hotkey.rs` | Hotkey parsing; the background thread with the global hotkey and the tray icon |
 | `src/session_end.rs` | Holds up signing out and shutting down while the inline editor has unsaved changes: on Windows it subclasses the main window to answer `WM_QUERYENDSESSION`; on macOS it adds `applicationShouldTerminate:` to winit's application delegate, which also covers Quit in the Dock's menu |
@@ -297,7 +298,9 @@ malformed cache never causes a panic.
 `Query::parse` turns the text into clauses (AND), each with alternatives (OR, from `a|b`) and an
 optional negation. A clause is a substring test (`memchr::memmem` on the lowercased name arena),
 a wildcard (turned into an anchored regex over the same lowercased names, or the original ones with
-Match case), a regex, an extension, type, size or date test. Full paths are only built
+Match case), a regex, an extension, type, size or date test. Text with a Hangul consonant on its
+own, or a syllable at its end, becomes a regex instead (`hangul.rs`) that matches whatever the
+typed text can still become; names in ASCII, which it cannot match, are skipped before it runs. Full paths are only built
 for path terms, once per entry, in a per-thread scratch buffer. The buffer keeps the folder chain
 of the last path and only adds or drops the names that differ, so a query with path terms is
 filtered in path order (where consecutive paths share most of their folders) and its hits are

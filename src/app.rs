@@ -2014,6 +2014,7 @@ impl SomethingApp {
                     let rows: &[(&str, &str)] = &[
                         ("foo bar", "names containing foo and bar"),
                         ("\"foo bar\"", "names containing the exact text foo bar"),
+                        ("ㅂㅎㄱ   보허", "Korean initials or unfinished text, both find 보험금"),
                         ("!foo", "names not containing foo"),
                         ("foo|bar", "names containing foo or bar"),
                         ("*.rs   a?c", "wildcards, matched against the whole name"),

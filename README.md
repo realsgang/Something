@@ -44,6 +44,7 @@ folder, so both can be installed side by side.
   | `size:>100mb` | files larger than 100 MB |
   | `dm:today` | files modified today |
   | `folder:src` | folders whose name contains `src` |
+  | `ㅂㅎㄱ` or `보허` | `보험금`: Korean initials, or a name still being typed |
   | `report !draft` | "report" but not "draft" |
   | `jpg\|png` | either term |
   | `regex:^\d{4}-` | names matching a regular expression |

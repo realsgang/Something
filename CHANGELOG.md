@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Korean names are found while they are typed: initial consonants (`ㅂ`, `ㅂㅎㄱ`) and an unfinished
+  last syllable (`보허`) both find `보험금`, in the main window and the quick search bar. Quoted and
+  excluded (`!`) text still matches exactly.
+
 ### Changed
 
 - This fork of [Anything](https://github.com/PierrunoYT/Anything) is now called Something: the

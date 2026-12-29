@@ -7,12 +7,14 @@
 
 use crate::actions;
 use crate::app::take_plain_key;
+use crate::hangul;
 use crate::hotkey::{self, BarRequest, BarSignals};
 use crate::index::{ATTR_HIDDEN, ATTR_SYSTEM, Index, VolumeIndex, fold_case};
 use crate::search::{Hit, SearchOptions, Searcher, Sort};
 use crate::util::{group_digits, win32_alias};
 use crossbeam_channel::Sender;
 use eframe::egui::{self, Align2, FontId, Key, Modifiers, RichText};
+use regex::Regex;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -69,6 +71,20 @@ fn name_tier(lower_name: &str, needle: &str) -> u8 {
     }
 }
 
+/// Like [`name_tier`] for a name that only matches as unfinished Hangul (`보허` for `보험금`). Those
+/// come after the names that hold the text itself, and before those that do not match at all.
+fn unfinished_tier(lower_name: &str, unfinished: Option<&Regex>) -> u8 {
+    let Some(re) = unfinished.filter(|_| !lower_name.is_ascii()) else { return 8 };
+    re.find_iter(lower_name)
+        .map(|m| match lower_name[..m.start()].chars().next_back() {
+            None => 5,
+            Some(c) if !c.is_alphanumeric() => 6,
+            Some(_) => 7,
+        })
+        .min()
+        .unwrap_or(8)
+}
+
 /// Splits a query at the whitespace outside quotes.
 fn terms(query: &str) -> impl Iterator<Item = &str> {
     let mut in_quotes = false;
@@ -85,21 +101,21 @@ fn terms(query: &str) -> impl Iterator<Item = &str> {
 /// The first search term that is plain text, which is what names are compared with. Terms with
 /// operators (`ext:pdf`, `*.rs`, `!draft`, `a|b`, `src\main`) filter but do not say what the name
 /// is. A quoted phrase is plain text whatever it holds; with an operator in front
-/// (`!"old copy"`, `folder:"my docs"`) it is not.
-fn plain_term(query: &str) -> String {
-    let term = terms(query)
+/// (`!"old copy"`, `folder:"my docs"`) it is not. Also tells whether it was quoted.
+fn plain_term(query: &str) -> (String, bool) {
+    let (term, quoted) = terms(query)
         .find_map(|term| {
             if term.starts_with('"') {
-                Some(term.trim_matches('"'))
+                Some((term.trim_matches('"'), true))
             } else if term.contains([':', '*', '?', '\\', '/', '|', '!', '"']) {
                 None
             } else {
-                Some(term)
+                Some((term, false))
             }
         })
         .unwrap_or_default();
     // As the names it is compared with are stored.
-    fold_case(term).into_owned()
+    (fold_case(term).into_owned(), quoted)
 }
 
 fn is_launchable(lower_name: &str) -> bool {
@@ -121,7 +137,8 @@ type Score = (u8, bool, bool, usize, u32);
 /// Picks the hits to show, best first: how well the name matches, then programs and shortcuts,
 /// then visible items, shorter names and shallower paths. Equal hits keep the search's order.
 pub fn rank(index: &Index, hits: &[Hit], query: &str, limit: usize) -> Vec<Hit> {
-    let needle = plain_term(query);
+    let (needle, quoted) = plain_term(query);
+    let unfinished = if quoted { None } else { hangul::pattern(&needle) };
     let mut best: Vec<(Score, Hit)> = Vec::with_capacity(limit + 1);
     for &hit in hits.iter().take(RANK_LIMIT) {
         let v = index.volume(hit.vol);
@@ -131,6 +148,7 @@ pub fn rank(index: &Index, hits: &[Hit], query: &str, limit: usize) -> Vec<Hit> 
         // Typing a program's name means that program, more than a file called exactly that.
         let tier = match name_tier(name, &needle) {
             1 if launchable => 0,
+            5 => unfinished_tier(name, unfinished.as_ref()),
             tier => tier,
         };
         let cheap = (tier, !launchable, attrs & (ATTR_HIDDEN | ATTR_SYSTEM) != 0, name.len());
@@ -599,12 +617,12 @@ mod tests {
 
     #[test]
     fn plain_term_reads_quoted_phrases() {
-        assert_eq!(plain_term("\"Visual Studio\" ext:exe"), "visual studio");
-        assert_eq!(plain_term("ext:exe \"Visual Studio\""), "visual studio");
+        assert_eq!(plain_term("\"Visual Studio\" ext:exe").0, "visual studio");
+        assert_eq!(plain_term("ext:exe \"Visual Studio\"").0, "visual studio");
         // Inside the quotes everything is literal text.
-        assert_eq!(plain_term("\"a:b\""), "a:b");
+        assert_eq!(plain_term("\"a:b\"").0, "a:b");
         // Still being typed.
-        assert_eq!(plain_term("\"visual stu"), "visual stu");
+        assert_eq!(plain_term("\"visual stu").0, "visual stu");
     }
 
     #[test]
@@ -623,6 +641,14 @@ mod tests {
         assert_eq!(ranked(&names, "οδος", 10), ["ΟΔΟΣ κέντρου", "η ΟΔΟΣ"]);
     }
 
+    /// Names that hold what was typed come before those it can still become.
+    #[test]
+    fn unfinished_hangul_ranks_by_name() {
+        let names = [("서류보험.txt", 0), ("내 보험.txt", 0), ("보험금청구.txt", 0), ("보허.txt", 0), ("없음.txt", 0)];
+        assert_eq!(ranked(&names, "보허", 4), ["보허.txt", "보험금청구.txt", "내 보험.txt", "서류보험.txt"]);
+        assert_eq!(ranked(&names, "ㅂㅎㄱ", 1), ["보험금청구.txt"]);
+    }
+
     #[test]
     fn name_tiers_prefer_closer_matches() {
         assert_eq!(name_tier("code", "code"), 0);
@@ -637,12 +663,12 @@ mod tests {
 
     #[test]
     fn plain_term_skips_operators() {
-        assert_eq!(plain_term("Report ext:pdf"), "report");
-        assert_eq!(plain_term("ext:pdf Report"), "report");
-        assert_eq!(plain_term("!draft *.rs src\\main a|b Notes"), "notes");
-        assert_eq!(plain_term("!\"old copy\" folder:\"my docs\" Notes"), "notes");
-        assert_eq!(plain_term("ext:pdf"), "");
-        assert_eq!(plain_term("  "), "");
+        assert_eq!(plain_term("Report ext:pdf").0, "report");
+        assert_eq!(plain_term("ext:pdf Report").0, "report");
+        assert_eq!(plain_term("!draft *.rs src\\main a|b Notes").0, "notes");
+        assert_eq!(plain_term("!\"old copy\" folder:\"my docs\" Notes").0, "notes");
+        assert_eq!(plain_term("ext:pdf").0, "");
+        assert_eq!(plain_term("  ").0, "");
     }
 
     fn index(names: &[(&str, u32)]) -> (Index, Vec<Hit>) {
