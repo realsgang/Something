@@ -314,7 +314,8 @@ of every drive; smaller queries are filtered on the searcher's own thread. Each 
 kept as hits, and a drive's first part becomes its result list, so only further parts are copied.
 Per-drive results are then merged by the sort key, each half of the drives merged on its own
 thread while the thread budget lasts, so the merge also runs no more threads than the CPU at
-once (path order just concatenates drives in letter order).
+once (path order just concatenates drives in letter order). When folder sizes are ignored, one more
+pass over a size-ordered list moves the folders behind the files.
 
 The `Searcher` runs on a background thread. Every keystroke submits a request with a new
 generation number; running searches check it periodically and abandon stale work, and only the

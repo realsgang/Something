@@ -710,7 +710,7 @@ mod bench {
         ] {
             let query = Query::parse(q, SearchOptions::default()).unwrap();
             let t = Instant::now();
-            let hits = search(&index, &query, Sort { key, descending: false }, &|| false).unwrap();
+            let hits = search(&index, &query, Sort { key, ..Sort::default() }, &|| false).unwrap();
             eprintln!("search {q:<26} {:>9} hits in {:.1?}", hits.len(), t.elapsed());
         }
     }

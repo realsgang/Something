@@ -48,11 +48,13 @@ pub struct SearchOptions {
 pub struct Sort {
     pub key: SortKey,
     pub descending: bool,
+    /// By size, list folders after all files, whichever the direction.
+    pub folders_last: bool,
 }
 
 impl Default for Sort {
     fn default() -> Self {
-        Sort { key: SortKey::Name, descending: false }
+        Sort { key: SortKey::Name, descending: false, folders_last: false }
     }
 }
 
@@ -750,7 +752,27 @@ pub fn search(index: &Index, q: &Query, sort: Sort, cancelled: &(dyn Fn() -> boo
     if sort.descending {
         hits.reverse();
     }
+    if sort.folders_last && sort.key == SortKey::Size {
+        hits = files_first(index, hits)?;
+    }
     Ok(hits)
+}
+
+/// Moves the folders behind the files; both keep their order.
+fn files_first(index: &Index, mut hits: Vec<Hit>) -> Result<Vec<Hit>, Stop> {
+    let mut out = try_room(hits.len())?;
+    let mut folders = 0;
+    for i in 0..hits.len() {
+        let hit = hits[i];
+        if index.volume(hit.vol).entry(hit.idx).is_dir() {
+            hits[folders] = hit;
+            folders += 1;
+        } else {
+            out.push(hit);
+        }
+    }
+    out.extend_from_slice(&hits[..folders]);
+    Ok(out)
 }
 
 /// Merges the volumes' runs, each in `key` order, into one list in that order.
@@ -1161,7 +1183,7 @@ mod tests {
             [("", SortKey::Name, 40_002), ("", SortKey::Path, 40_002), ("f", SortKey::Size, 40_000), (&by_path, SortKey::Size, 40_000)]
         {
             let q = Query::parse(text, SearchOptions::default()).unwrap();
-            let sort = Sort { key, descending: false };
+            let sort = Sort { key, ..Sort::default() };
             let mut failed = 0;
             loop {
                 let (result, refused) = refusing(failed + 1, || search(&index, &q, sort, &|| false));
@@ -1270,7 +1292,7 @@ mod tests {
         for (text, key) in [("path:zzz", SortKey::Name), ("path:zzz", SortKey::Path), ("\\d1\\ f1*", SortKey::Size)] {
             let q = Query::parse(text, SearchOptions::default()).unwrap();
             let start = Instant::now();
-            search(&index, &q, Sort { key, descending: false }, &|| false).unwrap();
+            search(&index, &q, Sort { key, ..Sort::default() }, &|| false).unwrap();
             let took = start.elapsed();
             // About 2 s each before (optimised test profile). Now about 85 ms for `path:` and
             // 210 ms for the glob on a fast machine, and 2–3× that on CI runners.
@@ -1312,7 +1334,7 @@ mod tests {
                 assert_eq!(filter_volumes(&index, &q, key, &|| false).unwrap(), expected, "`{text}` by {key:?}");
                 assert_eq!(filter_volumes(&index, &q, key, &|| true), Err(Stop::Cancelled), "`{text}` cancelled");
 
-                let hits = search(&index, &q, Sort { key, descending: false }, &|| false).unwrap();
+                let hits = search(&index, &q, Sort { key, ..Sort::default() }, &|| false).unwrap();
                 assert_eq!(hits.len(), expected.iter().map(Vec::len).sum::<usize>());
                 for (vol, run) in expected.iter().enumerate() {
                     let mine: Vec<Hit> = hits.iter().copied().filter(|h| h.vol as usize == vol).collect();
@@ -1356,7 +1378,7 @@ mod tests {
     /// a large index. It now keeps the most recently used two.
     #[test]
     fn unfiltered_cache_keeps_the_latest_two_sorts() {
-        let sort = |key, descending| Sort { key, descending };
+        let sort = |key, descending| Sort { key, descending, folders_last: false };
         let (name, name_desc, size) = (sort(SortKey::Name, false), sort(SortKey::Name, true), sort(SortKey::Size, false));
         let mut cache = EverythingCache::default();
         cache.use_snapshot(&[Arc::new(sample())]);
@@ -1671,7 +1693,7 @@ mod tests {
         let q = Query::parse("", SearchOptions::default()).unwrap();
         for key in [SortKey::Name, SortKey::Path, SortKey::Size, SortKey::Modified] {
             for descending in [false, true] {
-                let sort = Sort { key, descending };
+                let sort = Sort { key, descending, folders_last: false };
                 let hits = search(&index, &q, sort, &|| false).unwrap();
                 for (row, h) in hits.iter().enumerate() {
                     assert_eq!(find_row(&index, &hits, sort, &Item::of(&index, *h)), Some(row), "{sort:?}");
@@ -1685,8 +1707,25 @@ mod tests {
     }
 
     #[test]
+    fn folder_sizes_can_be_left_out_of_the_size_order() {
+        let index = Index::default().with_volume(Arc::new(sample()));
+        let q = Query::parse("", SearchOptions::default()).unwrap();
+        let list = |key, descending, folders_last| search(&index, &q, Sort { key, descending, folders_last }, &|| false).unwrap();
+        let is_dir = |h: &Hit| index.volume(h.vol).entry(h.idx).is_dir();
+        for descending in [false, true] {
+            let mixed = list(SortKey::Size, descending, false);
+            let (folders, mut expected): (Vec<Hit>, Vec<Hit>) = mixed.iter().copied().partition(is_dir);
+            assert!(!folders.is_empty() && !expected.is_empty());
+            expected.extend(folders);
+            assert_ne!(mixed, expected, "a folder comes before a file");
+            assert_eq!(list(SortKey::Size, descending, true), expected);
+            assert_eq!(list(SortKey::Name, descending, true), list(SortKey::Name, descending, false));
+        }
+    }
+
+    #[test]
     fn sorting_and_merging_across_volumes() {
-        let size_desc = Sort { key: SortKey::Size, descending: true };
+        let size_desc = Sort { key: SortKey::Size, descending: true, folders_last: false };
         assert_eq!(run("file:", SearchOptions::default(), size_desc).unwrap(), ["big.bin", "main.rs", "readme.md", "Notes.TXT"]);
 
         // Two volumes: names interleave in name order.

@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows
 - Theme: Settings can choose light, dark or the system's theme.
 - Start with Windows (Settings, off by default): Something then starts in the notification area
   without opening its window.
+- Ignore folder sizes when sorting by size (the 🗀 toggle next to the search box, and the Search
+  menu; off by default): files are sorted by size and folders come after them.
 - Korean names are found while they are typed: initial consonants (`ㅂ`, `ㅂㅎㄱ`) and an unfinished
   last syllable (`보허`) both find `보험금`, in the main window and the quick search bar. Quoted and
   excluded (`!`) text still matches exactly.

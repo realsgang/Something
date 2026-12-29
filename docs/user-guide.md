@@ -39,7 +39,8 @@ logging out and shutting down: answer the question, then log out again.
 
 - **Search box** — results update on every keystroke. The toggles on the right are
   **Aa** (match case), **\\** (match the full path instead of the name) and **.\*** (treat the whole
-  query as a regular expression). The same options are in the **Search** menu.
+  query as a regular expression). **🗀** ignores folder sizes when sorting by size: folders then come
+  after all files. The same options are in the **Search** menu.
 - **Results** — Name, Path (containing folder), Size and Date Modified. Click anywhere in a column header
   to sort; click it again to reverse. Folder sizes are the total size of everything inside them.
   Hidden and system items (on Linux and macOS, names that start with a dot) are shown dimmed.

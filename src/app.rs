@@ -37,6 +37,7 @@ const KEY_MAX_AGE: &str = "reindex_after_minutes";
 const KEY_PREVIEW: &str = "show_preview";
 const KEY_OPTIONS: &str = "search_options";
 const KEY_SORT: &str = "sort";
+const KEY_FOLDERS_LAST: &str = "ignore_folder_sizes";
 const KEY_QUICK_SEARCH: &str = "quick_search";
 const KEY_HOTKEY: &str = "quick_search_hotkey";
 const KEY_LANGUAGE: &str = "language";
@@ -427,7 +428,8 @@ impl SomethingApp {
             match_path: flags.contains('p'),
             regex: flags.contains('r'),
         };
-        let sort = get(KEY_SORT).map(|s| decode_sort(&s)).unwrap_or_default();
+        let mut sort = get(KEY_SORT).map(|s| decode_sort(&s)).unwrap_or_default();
+        sort.folders_last = get(KEY_FOLDERS_LAST).is_some_and(|s| s == "1");
 
         let ctx = cc.egui_ctx.clone();
         let searcher = Searcher::new(move || ctx.request_repaint());
@@ -1396,11 +1398,13 @@ impl SomethingApp {
                 }
             });
             ui.menu_button(tr("Search", "검색"), |ui| {
-                let before = self.options;
+                let before = (self.options, self.sort);
                 ui.checkbox(&mut self.options.match_case, tr("Match case", "대/소문자 구분"));
                 ui.checkbox(&mut self.options.match_path, tr("Match full path", "전체 경로에서 찾기"));
                 ui.checkbox(&mut self.options.regex, tr("Regular expression", "정규식"));
-                if self.options != before {
+                ui.separator();
+                ui.checkbox(&mut self.sort.folders_last, tr("Ignore folder sizes when sorting by size", "크기 정렬 시 폴더 크기 무시"));
+                if (self.options, self.sort) != before {
                     self.submit_search();
                 }
             });
@@ -1437,6 +1441,12 @@ impl SomethingApp {
             changed |= toggle(ui, &mut self.options.regex, ".*", tr("Regular expression", "정규식"));
             changed |= toggle(ui, &mut self.options.match_path, "\\", tr("Match full path", "전체 경로에서 찾기"));
             changed |= toggle(ui, &mut self.options.match_case, "Aa", tr("Match case", "대/소문자 구분"));
+            changed |= toggle(
+                ui,
+                &mut self.sort.folders_last,
+                "🗀",
+                tr("Ignore folder sizes when sorting by size: folders come after all files", "크기 정렬 시 폴더 크기 무시: 폴더는 모든 파일 뒤에 나옵니다"),
+            );
 
             let resp = ui.add_sized(
                 [ui.available_width(), 28.0],
@@ -1664,9 +1674,9 @@ impl SomethingApp {
 
         if let Some(key) = header_click {
             self.sort = if self.sort.key == key {
-                Sort { key, descending: !self.sort.descending }
+                Sort { descending: !self.sort.descending, ..self.sort }
             } else {
-                Sort { key, descending: matches!(key, SortKey::Size | SortKey::Modified) }
+                Sort { key, descending: matches!(key, SortKey::Size | SortKey::Modified), ..self.sort }
             };
             self.submit_search();
         }
@@ -2413,7 +2423,7 @@ fn decode_sort(s: &str) -> Sort {
         "modified" => SortKey::Modified,
         _ => SortKey::Name,
     };
-    Sort { key, descending: dir == "desc" }
+    Sort { key, descending: dir == "desc", ..Sort::default() }
 }
 
 impl eframe::App for SomethingApp {
@@ -2511,6 +2521,7 @@ impl eframe::App for SomethingApp {
         }
         storage.set_string(KEY_OPTIONS, flags);
         storage.set_string(KEY_SORT, encode_sort(self.sort));
+        storage.set_string(KEY_FOLDERS_LAST, if self.sort.folders_last { "1" } else { "0" }.into());
         storage.set_string(KEY_QUICK_SEARCH, if self.quick_search { "1" } else { "0" }.into());
         // Not the field's text, which may be half-typed.
         storage.set_string(KEY_HOTKEY, self.hotkey.to_string());
@@ -2605,7 +2616,7 @@ mod tests {
     fn a_selection_made_during_a_search_is_kept() {
         let mut app = app_showing(&["a1.txt", "a2.txt", "a3.txt"], "a");
         app.request_select(0);
-        app.sort = Sort { key: SortKey::Size, descending: true };
+        app.sort = Sort { key: SortKey::Size, descending: true, ..Sort::default() };
         app.submit_search();
         app.poll();
         assert!(app.searching);
@@ -2853,6 +2864,21 @@ mod tests {
             click(&ctx, egui::pos2(x, 14.0), |ui| app.results_table(ui, &ctx));
             assert_eq!((app.sort.key, app.sort.descending), (key, descending), "click at {x}");
         }
+    }
+
+    #[test]
+    fn the_folder_toggle_searches_again_without_folder_sizes() {
+        let mut app = app_showing(&["a1.txt", "a2.txt"], "a");
+        let ctx = egui::Context::default();
+        // Leftmost of the toggles, which end at the right edge.
+        let mut x = 1195.0;
+        while !app.sort.folders_last {
+            assert!(x > 900.0, "no toggle found");
+            click(&ctx, egui::pos2(x, 21.0), |ui| app.search_bar(ui));
+            x -= 10.0;
+        }
+        search(&mut app);
+        assert!(app.answered.sort.folders_last);
     }
 
     fn tab() -> egui::RawInput {
