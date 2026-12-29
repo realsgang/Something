@@ -14,7 +14,7 @@ use crate::mft_helper::MftHelper;
 use crate::memory;
 use crate::preview::{Content, Preview, PreviewLoader, SaveError};
 use crate::quick_bar::{self, QuickBar};
-use crate::search::{Hit, Item, SearchOptions, Searcher, Sort, find_row};
+use crate::search::{Hit, Item, SearchOptions, Searcher, Sort, find_hit, find_row};
 use crate::session_end::SessionEnd;
 use crate::web_search::Engines;
 use crate::util::{format_local, format_size, fs_path, group_digits, volume_name, win32_alias};
@@ -137,6 +137,14 @@ struct Renaming {
     select: usize,
     /// The text field has had the keyboard.
     started: bool,
+}
+
+/// The item at `path` as it is, and as it is called once renamed to `name`.
+#[cfg(windows)]
+fn renamed_items(path: &str, name: &str) -> Option<(Item, Item)> {
+    let (folder, old) = path.rsplit_once('\\')?;
+    let item = |name: &str| Item { lower_name: crate::index::lower_key(name).into_owned(), path: format!("{folder}\\{name}") };
+    Some((item(old), item(name)))
 }
 
 /// Whether Windows takes `name` for a file as it is.
@@ -410,6 +418,9 @@ pub struct SomethingApp {
     to_results: bool,
     #[cfg(windows)]
     renaming: Option<Renaming>,
+    /// What the user last renamed, before and after, until the index has the new name: the
+    /// selection goes along then.
+    renamed: Option<(Item, Item)>,
     /// The result clicked last: a double-click opens it only if both clicks were on it.
     last_clicked: Option<Item>,
     /// What the context menu, if one is open, was opened on.
@@ -627,6 +638,7 @@ impl SomethingApp {
             to_results: false,
             #[cfg(windows)]
             renaming: None,
+            renamed: None,
             last_clicked: None,
             row_menu: None,
             scroll_to_selected: false,
@@ -1153,10 +1165,37 @@ impl SomethingApp {
     fn start_search(&mut self) {
         self.needs_search = false;
         self.index_changed = false;
+        self.follow_rename();
         self.searching = true;
         self.submitted = Searched { query: self.query.clone(), options: self.options, sort: self.sort };
         let select = self.selected_item.clone();
         self.latest_generation = self.searcher.submit_selecting(self.index.clone(), &self.query, self.options, self.sort, select);
+    }
+
+    /// Moves the selection to the new name of what the user renamed, once the index to be searched
+    /// next has it.
+    fn follow_rename(&mut self) {
+        let Some((from, to)) = self.renamed.take_if(|(from, to)| find_hit(&self.index, to).is_some() && find_hit(&self.index, from).is_none()) else {
+            return;
+        };
+        if self.several.remove(&from.path) {
+            self.several.insert(to.path.clone());
+        }
+        if self.range_start.as_ref() == Some(&from) {
+            self.range_start = Some(to.clone());
+        }
+        if self.selected_item.as_ref() != Some(&from) {
+            return;
+        }
+        // An edit goes on in the renamed file; saving it under the old name would fail.
+        if self.saving.is_none()
+            && let Some(p) = self.preview.as_mut()
+            && p.editing
+            && p.path == fs_path(&from.path)
+        {
+            p.path = fs_path(&to.path);
+        }
+        self.selected_item = Some(to);
     }
 
     /// Selects the previously selected item in the new results, where the searcher found it in
@@ -1463,6 +1502,8 @@ impl SomethingApp {
     fn poll_shell(&mut self, ctx: &egui::Context) {
         while let Ok(e) = self.shell_errors.1.try_recv() {
             self.set_status(trf!("Failed: {e}", "실패: {e}"));
+            // It may have been the rename: another file has that name then.
+            self.renamed = None;
         }
         while let Ok(confirm) = self.editor_resolved.1.try_recv() {
             // A command that now resolves to another program is asked about again.
@@ -1534,6 +1575,7 @@ impl SomethingApp {
             return;
         }
         let Some(Renaming { path, name, .. }) = self.renaming.take().filter(|_| rename) else { return };
+        self.renamed = renamed_items(&path, &name);
         let pace = Arc::clone(&self.indexer.pace);
         let renaming = self.shell_in_background(ctx, move || {
             actions::rename(&fs_path(&path), &name)?;
@@ -1541,6 +1583,7 @@ impl SomethingApp {
             Ok(())
         });
         if let Err(e) = renaming {
+            self.renamed = None;
             self.set_status(trf!("Failed: {e}", "실패: {e}"));
         }
     }
@@ -3875,6 +3918,47 @@ mod tests {
         app.query = "a3".into();
         search(&mut app);
         assert!(app.paths_to_delete().len() <= 1, "another query");
+    }
+
+    /// Renaming used to leave nothing selected.
+    #[cfg(windows)]
+    #[test]
+    fn a_renamed_file_stays_selected() {
+        let mut app = app_showing(&["a1.txt", "a2.txt", "a3.txt"], "a");
+        app.request_select(1);
+        app.renamed = renamed_items(r"C:\a2.txt", "A9.txt");
+        update_index(&mut app, &["a1.txt", "a2.txt", "a3.txt", "a4.txt"]);
+        assert_eq!(selected_name(&app), Some("a2.txt"), "the index does not have the new name yet");
+        update_index(&mut app, &["a1.txt", "a3.txt", "A9.txt"]);
+        assert_eq!((selected_name(&app), highlighted(&app)), (Some("A9.txt"), vec!["A9.txt"]));
+        assert!(app.renamed.is_none());
+
+        // Another one selected meanwhile stays, and the renamed one stays among several.
+        app.renamed = renamed_items(r"C:\A9.txt", "a0.txt");
+        app.select_also(0);
+        update_index(&mut app, &["a0.txt", "a1.txt", "a3.txt"]);
+        assert_eq!((selected_name(&app), highlighted(&app)), (Some("a1.txt"), vec!["a0.txt", "a1.txt"]));
+    }
+
+    /// Saving an edit after a rename must reach the renamed file.
+    #[cfg(windows)]
+    #[test]
+    fn an_edit_goes_on_in_the_renamed_file() {
+        let mut app = app_showing(&["a1.txt", "a2.txt"], "a");
+        app.request_select(0);
+        let start = Instant::now();
+        while app.preview.is_none() {
+            app.poll();
+            assert!(start.elapsed() < Duration::from_secs(10), "the preview never came");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        if let Some(p) = app.preview.as_mut() {
+            (p.editing, p.dirty) = (true, true);
+        }
+        app.renamed = renamed_items(r"C:\a1.txt", "a5.txt");
+        update_index(&mut app, &["a2.txt", "a5.txt"]);
+        assert_eq!(app.preview.as_ref().map(|p| (p.path.clone(), p.dirty)), Some((fs_path(r"C:\a5.txt"), true)));
+        assert_eq!(app.detached_file(), None);
     }
 
     /// Updates that come faster than the search answers must not keep it from ever answering.

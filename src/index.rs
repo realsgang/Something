@@ -488,7 +488,7 @@ pub fn fold_case(text: &str) -> Cow<'_, str> {
 /// The lowercase form [`store_name`] stores for `name`, which live updates look names up by.
 /// Cut to `u16::MAX` bytes on a character boundary.
 #[cfg(windows)]
-fn lower_key(name: &str) -> Cow<'_, str> {
+pub(crate) fn lower_key(name: &str) -> Cow<'_, str> {
     // Names outside ASCII may grow when lowercased.
     let lowered = fold_case(truncate_name(name));
     if lowered.len() <= u16::MAX as usize {

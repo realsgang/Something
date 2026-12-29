@@ -860,6 +860,17 @@ impl Item {
     }
 }
 
+/// The entry `item` is in `index`, if it has it.
+pub fn find_hit(index: &Index, item: &Item) -> Option<Hit> {
+    let lower_name = item.lower_name.as_str();
+    index.volumes.iter().enumerate().find_map(|(vol, v)| {
+        let order = v.order(SortKey::Name);
+        let start = order.partition_point(|&idx| v.lower_name(idx) < lower_name);
+        let idx = order[start..].iter().copied().take_while(|&idx| v.lower_name(idx) == lower_name).find(|&idx| v.full_path(idx) == item.path)?;
+        Some(Hit { vol: vol as u8, idx })
+    })
+}
+
 /// Where `item` is in `hits`, which are in `sort` order on `index`. Sorted by name, entries with
 /// the same name are next to each other, so a binary search finds them without looking at every
 /// hit. Other orders are scanned, but for the id a binary search in the index finds, as looking
@@ -869,15 +880,7 @@ pub fn find_row(index: &Index, hits: &[Hit], sort: Sort, item: &Item) -> Option<
     let name_of = |h: &Hit| index.volume(h.vol).lower_name(h.idx);
     let is_it = |h: &Hit| name_of(h) == lower_name && index.volume(h.vol).full_path(h.idx) == *path;
     if sort.key != SortKey::Name {
-        let hit = index.volumes.iter().enumerate().find_map(|(vol, v)| {
-            let order = v.order(SortKey::Name);
-            let start = order.partition_point(|&idx| v.lower_name(idx) < lower_name.as_str());
-            order[start..]
-                .iter()
-                .map(|&idx| Hit { vol: vol as u8, idx })
-                .take_while(|h| name_of(h) == lower_name)
-                .find(is_it)
-        })?;
+        let hit = find_hit(index, item)?;
         return hits.iter().position(|h| *h == hit);
     }
     let start = hits.partition_point(|h| if sort.descending { name_of(h) > lower_name.as_str() } else { name_of(h) < lower_name.as_str() });
