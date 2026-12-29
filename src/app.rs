@@ -121,6 +121,22 @@ struct EditorConfirm {
     program: Result<PathBuf, String>,
 }
 
+/// Closing the window to the notification area. The search is emptied after the window has left the
+/// screen but before it is hidden, as a hidden window is not painted: emptied earlier, the whole
+/// list flashed up at the end, and later, the old results would when the window opens again.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Hiding {
+    /// Off the screen, still with the old search.
+    Cloaked,
+    /// Emptied at this time; hidden once the first screen is painted.
+    Emptied(Instant),
+    /// Told to hide. Lasts until it has, as the input method can type its last syllable then.
+    Hidden,
+}
+
+/// The longest to wait for the empty search before hiding anyway: the window has the keyboard.
+const HIDING_WAIT: Duration = Duration::from_millis(300);
+
 /// What closing the window comes to, once no edits stand in the way.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum CloseStep {
@@ -203,6 +219,12 @@ fn typing_in(ctx: &egui::Context) -> Option<egui::Id> {
 fn take_escape(ctx: &egui::Context, was_typing_in: Option<egui::Id>) -> bool {
     let left_field = was_typing_in.is_some_and(|id| ctx.memory(|m| m.had_focus_last_frame(id) && !m.has_focus(id)));
     !left_field && !egui::Popup::is_any_open(ctx) && ctx.input_mut(|i| take_plain_key(i, Key::Escape))
+}
+
+/// Drops what is typed into a window that is being hidden. Keys released are still told.
+fn drop_typing(input: &mut egui::RawInput) {
+    use egui::Event;
+    input.events.retain(|event| !matches!(event, Event::Text(_) | Event::Paste(_) | Event::Ime(_) | Event::Key { pressed: true, .. }));
 }
 
 /// Selects all of `text` in the text field `id`, so typing replaces it.
@@ -414,6 +436,10 @@ pub struct SomethingApp {
     /// Keeps that first frame off the screen.
     #[cfg(windows)]
     cloak: Option<autostart::Cloak>,
+    /// The main window's handle.
+    #[cfg(windows)]
+    window: Option<isize>,
+    hiding: Option<Hiding>,
 
     editor: String,
     /// The installed editors, once looked for; Settings looks again whenever it opens.
@@ -468,9 +494,12 @@ impl SomethingApp {
         }
         // Without the icon nothing could bring a hidden window back, so then it is shown.
         #[cfg(windows)]
-        if in_background && app.background.is_some() {
-            app.start_hidden = true;
-            app.cloak = autostart::Cloak::new(cc);
+        {
+            app.window = autostart::window_of(cc);
+            if in_background && app.background.is_some() {
+                app.start_hidden = true;
+                app.cloak = app.window.map(autostart::Cloak::new);
+            }
         }
         #[cfg(not(windows))]
         let _ = in_background;
@@ -592,6 +621,9 @@ impl SomethingApp {
             start_hidden: false,
             #[cfg(windows)]
             cloak: None,
+            #[cfg(windows)]
+            window: None,
+            hiding: None,
             close_notice: false,
             close_notice_shown: get(KEY_CLOSE_NOTICE_SHOWN).is_some_and(|s| s == "1"),
             editor,
@@ -683,6 +715,7 @@ impl SomethingApp {
     }
 
     fn show_main(&mut self, ctx: &egui::Context) {
+        self.end_hiding(ctx);
         #[cfg(windows)]
         {
             self.start_hidden = false;
@@ -796,8 +829,71 @@ impl SomethingApp {
 
     /// However it was closed, the window comes back with an empty search.
     fn hide_window(&mut self, ctx: &egui::Context) {
-        self.reset_search();
+        if self.hiding.is_some() {
+            return;
+        }
+        #[cfg(windows)]
+        if let Some(window) = self.window {
+            if self.window_visible {
+                self.cloak = Some(autostart::Cloak::new(window));
+            }
+            autostart::cancel_composition(window);
+        }
+        self.hiding = Some(Hiding::Cloaked);
+        if !self.window_visible {
+            // Minimized, it is not painted either.
+            self.end_hiding(ctx);
+            self.send_hide(ctx);
+        }
+        ctx.request_repaint();
+    }
+
+    fn send_hide(&mut self, ctx: &egui::Context) {
+        self.hiding = Some(Hiding::Hidden);
         ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(false));
+        // For the pass that notices it.
+        ctx.request_repaint();
+    }
+
+    /// The step of hiding at the start of a pass.
+    fn continue_hiding(&mut self, ctx: &egui::Context) {
+        match self.hiding {
+            Some(Hiding::Hidden) if !self.window_visible => self.hiding = None,
+            Some(Hiding::Cloaked) => {
+                self.empty_search(ctx);
+                self.hiding = Some(Hiding::Emptied(Instant::now()));
+            }
+            _ => {}
+        }
+        if matches!(self.hiding, Some(Hiding::Emptied(_))) {
+            if self.window_visible {
+                ctx.request_repaint();
+            } else {
+                self.send_hide(ctx);
+            }
+        }
+    }
+
+    /// The step at the end of a pass, whose frame is painted before the window hides.
+    fn finish_hiding(&mut self, ctx: &egui::Context) {
+        if let Some(Hiding::Emptied(since)) = self.hiding
+            && (!self.searching || since.elapsed() > HIDING_WAIT)
+        {
+            self.send_hide(ctx);
+        }
+    }
+
+    /// The window is wanted again, or gets another search: only the emptying is still made up for.
+    fn end_hiding(&mut self, ctx: &egui::Context) {
+        if self.hiding.take() == Some(Hiding::Cloaked) {
+            self.empty_search(ctx);
+        }
+    }
+
+    fn empty_search(&mut self, ctx: &egui::Context) {
+        self.reset_search();
+        // Its cursor and composition belong to the old text.
+        egui::text_edit::TextEditState::default().store(ctx, egui::Id::unique(SEARCH_BOX_ID));
     }
 
     /// Empties the search box and lets go of the selection. Searches at once, though the window is
@@ -817,9 +913,8 @@ impl SomethingApp {
     }
 
     /// Closes the window for Esc and its hotkey, as its close button does. If it stays open after
-    /// all (unsaved changes), typing replaces the query.
+    /// all (unsaved changes), the search box has the focus.
     fn close_by_key(&mut self, ctx: &egui::Context) {
-        select_all_text(ctx, egui::Id::unique(SEARCH_BOX_ID), &self.query);
         ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
         self.focus_search = true;
     }
@@ -831,7 +926,7 @@ impl SomethingApp {
             let window = i.viewport();
             window.focused == Some(true) && window.visible() != Some(false) && window.minimized != Some(true)
         });
-        if in_front {
+        if in_front && self.hiding.is_none() {
             self.close_by_key(ctx);
         } else {
             self.show_main(ctx);
@@ -870,6 +965,7 @@ impl SomethingApp {
                 self.options_before_bar = Some(self.options);
             }
             self.options = SearchOptions::default();
+            self.end_hiding(ctx);
             self.query = query;
             self.submit_search();
             self.show_main(ctx);
@@ -2830,6 +2926,7 @@ impl eframe::App for SomethingApp {
             // Tried again until there is memory for it.
             ctx.request_repaint_after(Duration::from_secs(1));
         }
+        self.continue_hiding(ctx);
         self.handle_close_request(ctx);
         self.poll_background(ctx);
         self.poll();
@@ -2887,8 +2984,15 @@ impl eframe::App for SomethingApp {
         if std::mem::take(&mut self.start_hidden) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
+        self.finish_hiding(&ctx);
         // Windows can ask before the next pass, right after the first character typed.
         self.update_session_end();
+    }
+
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        if self.hiding.is_some() {
+            drop_typing(input);
+        }
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -3321,9 +3425,22 @@ mod tests {
         app.request_select(0);
         assert_eq!((app.hits.len(), app.selected_row), (1, Some(0)));
 
-        app.hide_window(&ctx);
-        // The results are ready before the window is shown again.
-        app.window_visible = false;
+        let hides = |app: &mut SomethingApp, step: fn(&mut SomethingApp, &egui::Context)| {
+            let mut output = ctx.run_ui(Default::default(), |_| step(app, &ctx));
+            output.textures_delta.clear();
+            output.viewport_output[&egui::ViewportId::ROOT].commands.contains(&egui::ViewportCommand::Visible(false))
+        };
+        // The frame painted while the window leaves the screen still has the old search.
+        assert!(!hides(&mut app, |app, ctx| {
+            app.hide_window(ctx);
+            app.finish_hiding(ctx);
+        }));
+        assert_eq!((app.query.as_str(), app.hits.len()), ("a", 1));
+        // Then it is emptied, and hides once the whole list can be painted.
+        assert!(!hides(&mut app, |app, ctx| {
+            app.continue_hiding(ctx);
+            app.finish_hiding(ctx);
+        }));
         let start = Instant::now();
         while app.searching {
             app.poll();
@@ -3332,6 +3449,36 @@ mod tests {
         }
         assert_eq!((app.query.as_str(), app.hits.len(), app.selected_row), ("", 2, None));
         assert!(app.preview.is_none() && app.preview_request.is_none());
+        assert!(hides(&mut app, |app, ctx| app.finish_hiding(ctx)));
+        assert_eq!(app.hiding, Some(Hiding::Hidden));
+        app.window_visible = false;
+        app.continue_hiding(&ctx);
+        assert_eq!(app.hiding, None);
+    }
+
+    /// The syllable being typed came back into the emptied search box when the window hid.
+    #[test]
+    fn typing_does_not_reach_a_window_being_hidden() {
+        let ime = |text: &str| egui::Event::Ime(egui::ImeEvent::Commit(text.into()));
+        let released = egui::Event::Key { key: Key::Escape, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
+        let mut input = press(Key::A);
+        input.events.extend([ime("카"), egui::Event::Text("a".into()), released.clone()]);
+        drop_typing(&mut input);
+        assert_eq!(input.events, [released]);
+    }
+
+    #[test]
+    fn a_window_wanted_again_while_it_hides_is_empty_and_stays() {
+        let mut app = app_showing(&["a1.txt", "b1.txt"], "a");
+        let ctx = egui::Context::default();
+        app.hide_window(&ctx);
+        app.show_main(&ctx);
+        assert_eq!((app.query.as_str(), app.hiding), ("", None));
+        // Minimized, there is no frame to wait for.
+        app.query = "a".into();
+        app.window_visible = false;
+        app.hide_window(&ctx);
+        assert_eq!((app.query.as_str(), app.hiding), ("", Some(Hiding::Hidden)));
     }
 
     #[test]

@@ -6,7 +6,7 @@
 pub const BACKGROUND_ARG: &str = "--background";
 
 #[cfg(windows)]
-pub use platform::{Cloak, is_enabled, set_enabled};
+pub use platform::{Cloak, cancel_composition, is_enabled, set_enabled, window_of};
 
 #[cfg(windows)]
 mod platform {
@@ -115,16 +115,36 @@ mod platform {
 
     /// Keeps a window off the screen until dropped, although it counts as shown. `eframe` always
     /// shows the main window once its first frame is painted, and the quick search bar needs that
-    /// frame; without this the window would flash up at every sign-in.
+    /// frame; without this the window would flash up at every sign-in. Closing the window uses it
+    /// as well, to empty the search unseen: a hidden window is not painted.
     pub struct Cloak(HWND);
 
+    /// The handle of the main window.
+    pub fn window_of(cc: &eframe::CreationContext<'_>) -> Option<isize> {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let RawWindowHandle::Win32(window) = cc.window_handle().ok()?.as_raw() else { return None };
+        Some(window.hwnd.get())
+    }
+
+    /// Drops the syllable the input method is still composing in `window`, on its thread. When
+    /// the window loses the focus, the input method would type it.
+    pub fn cancel_composition(window: isize) {
+        use windows_sys::Win32::UI::Input::Ime::{CPS_CANCEL, ImmGetContext, ImmNotifyIME, ImmReleaseContext, NI_COMPOSITIONSTR};
+        // SAFETY: plain calls; the context is released where it was taken.
+        unsafe {
+            let context = ImmGetContext(window as HWND);
+            if !context.is_null() {
+                ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+                ImmReleaseContext(window as HWND, context);
+            }
+        }
+    }
+
     impl Cloak {
-        pub fn new(cc: &eframe::CreationContext<'_>) -> Option<Cloak> {
-            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-            let RawWindowHandle::Win32(window) = cc.window_handle().ok()?.as_raw() else { return None };
-            let cloak = Cloak(window.hwnd.get() as HWND);
+        pub fn new(window: isize) -> Cloak {
+            let cloak = Cloak(window as HWND);
             cloak.set(true);
-            Some(cloak)
+            cloak
         }
 
         fn set(&self, on: bool) {

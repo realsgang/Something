@@ -17,7 +17,7 @@
 | `src/suggest.rs` | Google's suggestions for the bar: a worker that asks once the typing pauses (WinHTTP, no cookies), and what is not sent |
 | `src/web_search.rs` | The search engines of the bar's web search and their addresses |
 | `src/i18n.rs` | The language of the interface; `tr` and `trf!` take the English and the Korean text side by side |
-| `src/autostart.rs` | Starting with Windows (the user's `Run` registry key), and keeping the first frame off the screen then |
+| `src/autostart.rs` | Starting with Windows (the user's `Run` registry key), and keeping the main window off the screen (cloaked) for its first frame then and while its search is emptied on closing |
 | `src/hangul.rs` | Patterns for Korean text: initial consonants and syllables still being typed |
 | `src/quick_bar.rs` | The quick search bar: its window, its own searcher, launcher-style ranking of the hits |
 | `src/hotkey.rs` | Hotkey parsing; the background thread with the global hotkey and the tray icon |
