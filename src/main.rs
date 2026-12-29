@@ -4,6 +4,7 @@
 mod actions;
 mod app;
 mod autostart;
+mod editors;
 mod hangul;
 mod hotkey;
 mod i18n;

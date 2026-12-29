@@ -3,6 +3,7 @@
 use crate::actions;
 #[cfg(windows)]
 use crate::autostart;
+use crate::editors::{self, Choice, Editor};
 use crate::i18n::{Language, tr};
 use crate::icons::{IconStyle, Icons};
 use crate::trf;
@@ -415,6 +416,15 @@ pub struct SomethingApp {
     cloak: Option<autostart::Cloak>,
 
     editor: String,
+    /// The installed editors, once looked for; Settings looks again whenever it opens.
+    editors: Option<Vec<Editor>>,
+    /// The editor command is being typed: its field stays, whatever the text matches meanwhile.
+    editor_typed: bool,
+    /// The file dialog for picking an editor is open.
+    #[cfg(windows)]
+    picking_editor: bool,
+    /// Installed editors and picked programs, from worker threads.
+    editors_found: (std::sync::mpsc::Sender<editors::Found>, std::sync::mpsc::Receiver<editors::Found>),
     /// Elevated only: the editor command the user agreed to run as administrator this session,
     /// and the program it resolved to then. The command comes from settings or the environment,
     /// which unelevated code can change.
@@ -585,6 +595,11 @@ impl SomethingApp {
             close_notice: false,
             close_notice_shown: get(KEY_CLOSE_NOTICE_SHOWN).is_some_and(|s| s == "1"),
             editor,
+            editors: None,
+            editor_typed: false,
+            #[cfg(windows)]
+            picking_editor: false,
+            editors_found: std::sync::mpsc::channel(),
             editor_confirmed: None,
             editor_confirm: None,
             shell_errors,
@@ -1196,6 +1211,23 @@ impl SomethingApp {
                     }
                 }
                 confirm => self.editor_confirm = Some(confirm),
+            }
+        }
+        while let Ok(found) = self.editors_found.1.try_recv() {
+            match found {
+                editors::Found::Installed(installed) => self.editors = Some(installed),
+                #[cfg(windows)]
+                editors::Found::Picked(picked) => {
+                    self.picking_editor = false;
+                    match picked {
+                        Ok(Some(command)) => {
+                            self.editor = command;
+                            self.editor_typed = false;
+                        }
+                        Ok(None) => {}
+                        Err(e) => self.set_status(trf!("Could not choose the editor: {e}", "편집기를 선택할 수 없습니다: {e}")),
+                    }
+                }
             }
         }
     }
@@ -2131,6 +2163,79 @@ impl SomethingApp {
         }
     }
 
+    /// Asks `find` on a worker thread; the answer arrives in [`Self::poll_shell`].
+    fn find_editors(&self, ctx: &egui::Context, find: impl FnOnce() -> editors::Found + Send + 'static) -> std::io::Result<()> {
+        let found = self.editors_found.0.clone();
+        let repaint = ctx.clone();
+        actions::in_background(
+            move || {
+                let _ = found.send(find());
+                repaint.request_repaint();
+                Ok(())
+            },
+            |_| {},
+        )
+    }
+
+    fn editor_settings(&mut self, ui: &mut egui::Ui) {
+        ui.strong(tr("External editor", "외부 편집기"));
+        ui.label(tr("Opens files with “External editor” and Ctrl+E.", "“외부 편집기”와 Ctrl+E로 파일을 열 프로그램입니다."));
+        let default = actions::default_editor();
+        let default_label = trf!("Default ({default})", "기본값 ({default})");
+        let own_label = tr("Enter a command", "직접 입력");
+        let installed = self.editors.as_deref().unwrap_or_default();
+        let current = if self.editor_typed { Choice::Own } else { editors::choice(&self.editor, &default, installed) };
+        let selected = match current {
+            Choice::Default => default_label.as_str(),
+            Choice::Listed(editor) => editor.name,
+            Choice::Own => own_label,
+        };
+        let mut chosen = None;
+        let mut own = current == Choice::Own;
+        #[cfg(windows)]
+        let mut browse = false;
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("editor").selected_text(selected).width(210.0).show_ui(ui, |ui| {
+                if ui.selectable_label(current == Choice::Default, &default_label).clicked() {
+                    chosen = Some(default.clone());
+                }
+                for editor in installed.iter().filter(|e| e.command != default.trim()) {
+                    let label = ui.selectable_label(current == Choice::Listed(editor), editor.name).on_hover_text(&editor.command);
+                    if label.clicked() {
+                        chosen = Some(editor.command.clone());
+                    }
+                }
+                if ui.selectable_label(own, own_label).clicked() {
+                    own = true;
+                    self.editor_typed = true;
+                }
+            });
+            #[cfg(windows)]
+            {
+                browse = ui.add_enabled(!self.picking_editor, egui::Button::new(tr("Browse…", "찾아보기…"))).clicked();
+            }
+        });
+        if let Some(command) = chosen {
+            self.editor = command;
+            self.editor_typed = false;
+        } else if own && (self.editor_typed || self.editors.is_some()) {
+            // Before the installed editors are known, the command can still turn out to be one.
+            let field = ui.add(egui::TextEdit::singleline(&mut self.editor).desired_width(f32::INFINITY));
+            if field.changed() {
+                self.editor_typed = true;
+            }
+            ui.weak(tr("The file path is appended. Put a path with spaces in quotes.", "뒤에 파일 경로가 붙습니다. 띄어쓰기가 있는 경로는 따옴표로 묶으세요."));
+        }
+        #[cfg(windows)]
+        if browse {
+            let owner = editors::front_window();
+            match self.find_editors(ui.ctx(), move || editors::Found::Picked(editors::pick(owner))) {
+                Ok(()) => self.picking_editor = true,
+                Err(e) => self.set_status(trf!("Failed: {e}", "실패: {e}")),
+            }
+        }
+    }
+
     fn web_search_settings(&mut self, ui: &mut egui::Ui) {
         let before = self.engines.chosen().clone();
         let suggest_before = self.suggest;
@@ -2202,6 +2307,13 @@ impl SomethingApp {
         if open && !self.settings_shown {
             // Task Manager can change it too.
             self.autostart = autostart::is_enabled();
+        }
+        if open && !self.settings_shown {
+            self.editor_typed = false;
+            // Without a thread for it, only the default and a command of one's own are offered.
+            if self.find_editors(ctx, || editors::Found::Installed(editors::installed())).is_err() {
+                self.editors.get_or_insert_default();
+            }
         }
         // The windows keep their id, and so their place, when the language changes.
         egui::Window::new(tr("Settings", "설정"))
@@ -2286,9 +2398,7 @@ impl SomethingApp {
                         ui.add_space(10.0);
                     }
 
-                    ui.strong(tr("External editor", "외부 편집기"));
-                    ui.label(tr("Command used by “External editor” and Ctrl+E. The file path is appended.", "“외부 편집기”와 Ctrl+E에 사용할 명령입니다. 뒤에 파일 경로가 붙습니다."));
-                    ui.text_edit_singleline(&mut self.editor);
+                    self.editor_settings(ui);
                 }
 
                 if self.settings_tab == SettingsTab::Index {
@@ -3220,6 +3330,63 @@ mod tests {
         }
         assert_eq!((app.query.as_str(), app.hits.len(), app.selected_row), ("", 2, None));
         assert!(app.preview.is_none() && app.preview_request.is_none());
+    }
+
+    #[test]
+    fn an_editor_is_chosen_from_the_list_or_typed() {
+        fn find(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect().center()),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, text)),
+                _ => None,
+            }
+        }
+        let mut app = app_showing(&[], "");
+        let ctx = egui::Context::default();
+        let default = actions::default_editor();
+        let default_label = format!("Default ({default})");
+        app.editor = default.clone();
+        app.editors = Some(vec![Editor { name: "Some Editor", command: "\"C:\\Some Editor\\some.exe\"".into() }]);
+        let frame = |app: &mut SomethingApp, events| {
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 600.0)));
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, |ui| app.editor_settings(ui));
+            output.textures_delta.clear();
+            output.shapes
+        };
+        // The last one of that text: the open list is painted over the box.
+        let position = |app: &mut SomethingApp, text: &str| {
+            frame(app, vec![]);
+            frame(app, vec![]).iter().rev().find_map(|s| find(&s.shape, text))
+        };
+        let click = |app: &mut SomethingApp, text: &str| {
+            let pos = position(app, text).unwrap_or_else(|| panic!("“{text}” is not shown"));
+            frame(app, vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame(app, vec![egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE }]);
+            }
+        };
+
+        click(&mut app, &default_label);
+        click(&mut app, "Some Editor");
+        assert_eq!(app.editor, "\"C:\\Some Editor\\some.exe\"");
+        let hint = "The file path is appended. Put a path with spaces in quotes.";
+        assert!(position(&mut app, hint).is_none(), "nothing to type for a listed editor");
+
+        // Typing starts from the command in use.
+        click(&mut app, "Some Editor");
+        click(&mut app, "Enter a command");
+        assert_eq!(app.editor, "\"C:\\Some Editor\\some.exe\"");
+        assert!(position(&mut app, hint).is_some());
+
+        click(&mut app, "Enter a command");
+        click(&mut app, &default_label);
+        assert_eq!(app.editor, default);
+        assert!(position(&mut app, hint).is_none());
+
+        // A command stored earlier stays, and can be edited.
+        app.editor = "code -n".into();
+        assert!(position(&mut app, "code -n").is_some());
+        assert_eq!(app.editor, "code -n");
     }
 
     #[test]

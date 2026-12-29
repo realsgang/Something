@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 #[cfg(windows)]
-fn wide(s: &str) -> Vec<u16> {
+pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
@@ -491,6 +491,12 @@ const EDITOR_EXTENSIONS: [&str; 4] = ["exe", "com", "bat", "cmd"];
 #[cfg(windows)]
 fn has_extension(path: &Path, exts: &[&str]) -> bool {
     path.extension().is_some_and(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+/// Whether `path` is of a kind an editor command may name.
+#[cfg(windows)]
+pub fn is_program(path: &Path) -> bool {
+    has_extension(path, &EDITOR_EXTENSIONS)
 }
 
 /// Finds the file `program` names, like cmd would but never relative to the current directory:
