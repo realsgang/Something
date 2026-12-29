@@ -37,7 +37,10 @@ All notable changes to this project are documented here. The format follows
 - `Esc` closes the main window, as its close button does: with quick search on, Something keeps
   running in the notification area. It used to clear the search box. An open dialog, menu or text
   field takes the key first. `Ctrl+F` now selects the query, so that typing replaces it.
-- The line below the results of the quick search bar is larger.
+- The quick search bar has a new look in light and dark: a grey outline, a magnifying glass, larger
+  text and rows, and a clearer selection. Long names and paths end in "…".
+- The line below the results of the quick search bar is larger, and shows the number of results on
+  the left and the keys on the right.
 - A click anywhere in a column header sorts by that column, not only one on its text. The Size
   header is right-aligned like the sizes below it.
 

@@ -17,7 +17,7 @@ use crate::search::{Hit, SearchOptions, Searcher, Sort};
 use crate::web_search::Engine;
 use crate::util::{group_digits, win32_alias};
 use crossbeam_channel::Sender;
-use eframe::egui::{self, Align2, FontId, Key, Modifiers, RichText};
+use eframe::egui::{self, Color32, FontId, Key, Modifiers, RichText};
 use regex::Regex;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -27,9 +27,11 @@ use std::time::{Duration, Instant};
 pub const TITLE: &str = "Something Quick Search";
 
 const WIDTH: f32 = 640.0;
-const INPUT_HEIGHT: f32 = 52.0;
-const ROW_HEIGHT: f32 = 44.0;
-const FOOTER_HEIGHT: f32 = 30.0;
+const INPUT_HEIGHT: f32 = 58.0;
+const ROW_HEIGHT: f32 = 48.0;
+/// Around the rows.
+const ROWS_PADDING: f32 = 8.0;
+const FOOTER_HEIGHT: f32 = 38.0;
 const FOOTER_TEXT: f32 = 13.0;
 /// How many results the bar shows.
 const MAX_ROWS: usize = 8;
@@ -45,7 +47,61 @@ pub fn viewport_id() -> egui::ViewportId {
 }
 
 fn height(rows: usize, has_footer: bool) -> f32 {
-    INPUT_HEIGHT + rows as f32 * ROW_HEIGHT + if has_footer { FOOTER_HEIGHT } else { 0.0 }
+    let rows = if rows > 0 { 2.0 * ROWS_PADDING + rows as f32 * ROW_HEIGHT } else { 0.0 };
+    INPUT_HEIGHT + rows + if has_footer { FOOTER_HEIGHT } else { 0.0 }
+}
+
+struct Palette {
+    card: Color32,
+    border: Color32,
+    separator: Color32,
+    text: Color32,
+    /// Paths and the footer.
+    weak: Color32,
+    hint: Color32,
+    /// Behind the selected row, whose text is white.
+    selection: Color32,
+    /// Behind the footer, and behind a key named there.
+    footer: Color32,
+    key: Color32,
+}
+
+const DARK: Palette = Palette {
+    card: Color32::from_rgb(0x1f, 0x21, 0x26),
+    border: Color32::from_rgb(0x8d, 0x94, 0xa3),
+    separator: Color32::from_rgb(0x34, 0x37, 0x3f),
+    text: Color32::from_rgb(0xf1, 0xf2, 0xf4),
+    weak: Color32::from_rgb(0xb0, 0xb4, 0xbc),
+    hint: Color32::from_rgb(0x9a, 0x9f, 0xa9),
+    selection: Color32::from_rgb(0x0b, 0x63, 0xc4),
+    footer: Color32::from_rgb(0x18, 0x1a, 0x1e),
+    key: Color32::from_rgb(0x34, 0x37, 0x3f),
+};
+
+const LIGHT: Palette = Palette {
+    card: Color32::from_rgb(0xfb, 0xfb, 0xfc),
+    border: Color32::from_rgb(0x8a, 0x90, 0x9c),
+    separator: Color32::from_rgb(0xe3, 0xe5, 0xe9),
+    text: Color32::from_rgb(0x1d, 0x20, 0x26),
+    weak: Color32::from_rgb(0x5f, 0x65, 0x70),
+    hint: Color32::from_rgb(0x7d, 0x82, 0x8c),
+    selection: Color32::from_rgb(0x17, 0x69, 0xe0),
+    footer: Color32::from_rgb(0xf0, 0xf1, 0xf4),
+    key: Color32::from_rgb(0xdd, 0xe0, 0xe6),
+};
+
+fn palette(ui: &egui::Ui) -> &'static Palette {
+    if ui.visuals().dark_mode { &DARK } else { &LIGHT }
+}
+
+/// A magnifying glass in the square `rect`.
+fn paint_magnifier(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
+    let stroke = egui::Stroke::new(2.0, color);
+    let radius = rect.width() * 0.32;
+    let center = rect.min + egui::Vec2::splat(radius + 1.0);
+    painter.circle_stroke(center, radius, stroke);
+    let edge = center + egui::Vec2::splat(radius * std::f32::consts::FRAC_1_SQRT_2);
+    painter.line_segment([edge, rect.max - egui::Vec2::splat(1.0)], stroke);
 }
 
 // ─── Ranking ────────────────────────────────────────────────────────────────
@@ -471,36 +527,27 @@ impl QuickBar {
         if resp.hovered() && ui.input(|inp| inp.pointer.delta() != egui::Vec2::ZERO) {
             self.selected = i;
         }
-        let visuals = ui.visuals();
-        if self.selected == i {
-            ui.painter().rect_filled(rect, 4.0, visuals.selection.bg_fill);
-        }
+        let colors = palette(ui);
         let (strong, weak) = if self.selected == i {
-            (visuals.selection.stroke.color, visuals.selection.stroke.color.gamma_multiply(0.75))
+            ui.painter().rect_filled(rect, 8.0, colors.selection);
+            (Color32::WHITE, Color32::from_white_alpha(210))
         } else {
-            (visuals.strong_text_color(), visuals.weak_text_color())
+            (colors.text, colors.weak)
         };
         let v = self.shown.volume(hit.vol);
         let painter = ui.painter().with_clip_rect(rect.shrink2(egui::vec2(8.0, 0.0)));
         let left = rect.left() + 10.0;
-        let square = egui::Rect::from_center_size(egui::pos2(left + 11.0, rect.center().y), egui::Vec2::splat(24.0));
+        let square = egui::Rect::from_center_size(egui::pos2(left + 14.0, rect.center().y), egui::Vec2::splat(28.0));
         let item = (v.name(hit.idx), v.entry(hit.idx).is_dir());
         self.icons.paint(&painter, square, item, || Some(v.full_path(hit.idx)), weak, false);
-        let text_left = left + 30.0;
-        painter.text(
-            egui::pos2(text_left, rect.top() + 13.0),
-            Align2::LEFT_CENTER,
-            v.name(hit.idx),
-            FontId::proportional(15.0),
-            strong,
-        );
-        painter.text(
-            egui::pos2(text_left, rect.top() + 31.0),
-            Align2::LEFT_CENTER,
-            v.parent_path(hit.idx),
-            FontId::proportional(11.5),
-            weak,
-        );
+        let text_left = left + 40.0;
+        let width = rect.right() - 10.0 - text_left;
+        for (text, size, color, y) in [(v.name(hit.idx).to_string(), 15.0, strong, 15.0), (v.parent_path(hit.idx).to_string(), 12.0, weak, 34.0)] {
+            let mut job = egui::text::LayoutJob::simple_singleline(text, FontId::proportional(size), color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+            let galley = painter.layout_job(job);
+            painter.galley(egui::pos2(text_left, rect.top() + y - galley.size().y / 2.0), galley, color);
+        }
         resp.clicked()
     }
 
@@ -551,43 +598,57 @@ impl QuickBar {
         let command = if self.is_open { self.read_keys(&ctx) } else { None };
 
         let mut clicked = None;
-        let frame = egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin::symmetric(10, 0));
-        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            ui.allocate_ui(egui::vec2(ui.available_width(), INPUT_HEIGHT), |ui| {
-                ui.set_min_height(INPUT_HEIGHT);
-                ui.centered_and_justified(|ui| {
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(&mut self.query)
-                            .hint_text(tr("Search files, folders and programs…", "파일, 폴더, 프로그램 검색…"))
-                            .font(FontId::proportional(20.0))
-                            .frame(egui::Frame::NONE)
-                            .align(egui::Align2::LEFT_CENTER),
-                    );
-                    if std::mem::take(&mut self.focus_input) || !resp.has_focus() {
-                        resp.request_focus();
-                    }
-                    if resp.changed() {
-                        self.needs_search = true;
-                        ctx.request_repaint();
-                    }
-                });
-            });
-            let rows = self.rows.clone();
-            for (i, hit) in rows.into_iter().enumerate() {
-                if self.row(ui, i, hit) {
-                    clicked = Some(i);
-                }
+        let colors = palette(ui);
+        // All of the window: outside it, only Windows can draw.
+        let card = ctx.content_rect();
+        ui.painter().rect_filled(card, 0.0, colors.card);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(card), |ui| {
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            let (input, _) = ui.allocate_exact_size(egui::vec2(WIDTH, INPUT_HEIGHT), egui::Sense::hover());
+            let glass = egui::Rect::from_center_size(egui::pos2(input.left() + 30.0, input.center().y), egui::Vec2::splat(24.0));
+            paint_magnifier(ui.painter(), glass, colors.text);
+            let text = egui::Rect::from_min_max(egui::pos2(glass.right() + 10.0, input.top()), input.max - egui::vec2(16.0, 0.0));
+            let resp = ui.put(
+                text,
+                egui::TextEdit::singleline(&mut self.query)
+                    .hint_text(RichText::new(tr("Search Something", "Something 검색")).size(22.0).color(colors.hint))
+                    .font(FontId::proportional(22.0))
+                    .text_color(colors.text)
+                    .frame(egui::Frame::NONE)
+                    .align(egui::Align2::LEFT_CENTER),
+            );
+            if std::mem::take(&mut self.focus_input) || !resp.has_focus() {
+                resp.request_focus();
             }
-            if self.has_footer() {
-                ui.allocate_ui(egui::vec2(ui.available_width(), FOOTER_HEIGHT), |ui| {
-                    ui.set_min_height(FOOTER_HEIGHT);
-                    ui.centered_and_justified(|ui| {
-                        ui.add(egui::Label::new(self.footer(ui.visuals())).truncate());
-                    });
+            if resp.changed() {
+                self.needs_search = true;
+                ctx.request_repaint();
+            }
+
+            let has_footer = self.has_footer();
+            if has_footer || !self.rows.is_empty() {
+                ui.painter().hline(card.shrink(1.0).x_range(), input.bottom(), egui::Stroke::new(1.0, colors.separator));
+            }
+            let rows = self.rows.clone();
+            if !rows.is_empty() {
+                let list = egui::Rect::from_min_size(
+                    input.left_bottom() + egui::Vec2::splat(ROWS_PADDING),
+                    egui::vec2(WIDTH - 2.0 * ROWS_PADDING, rows.len() as f32 * ROW_HEIGHT),
+                );
+                ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+                    for (i, hit) in rows.into_iter().enumerate() {
+                        if self.row(ui, i, hit) {
+                            clicked = Some(i);
+                        }
+                    }
                 });
+            }
+            if has_footer {
+                let line = egui::Rect::from_min_max(egui::pos2(card.left(), card.bottom() - FOOTER_HEIGHT), card.max);
+                self.footer(ui, line, colors);
             }
         });
+        ui.painter().rect_stroke(visible_rect(&ctx), 0.0, egui::Stroke::new(1.0, colors.border), egui::StrokeKind::Inside);
         if let Some(command) = command {
             self.run(command, &ctx);
         }
@@ -608,25 +669,56 @@ impl QuickBar {
         !self.query.trim().is_empty()
     }
 
-    fn footer(&self, visuals: &egui::Visuals) -> RichText {
-        if let Some(err) = &self.error {
-            return RichText::new(err).size(FOOTER_TEXT).color(visuals.error_fg_color);
-        }
-        let engine = self.engine.label();
-        let text = if !self.rows.is_empty() {
-            trf!(
-                "{} results  ·  Enter open  ·  Ctrl+Enter show in folder  ·  Shift+Enter all  ·  Alt+Enter {engine}", "결과 {}개  ·  Enter 열기  ·  Ctrl+Enter 폴더에서 보기  ·  Shift+Enter 전체  ·  Alt+Enter {engine} 검색",
-                group_digits(self.total)
-            )
+    /// What there is to say on the left, and the keys on the right.
+    fn footer(&self, ui: &mut egui::Ui, rect: egui::Rect, colors: &Palette) {
+        ui.painter().rect_filled(rect, 0.0, colors.footer);
+        ui.painter().hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0, colors.separator));
+        let (text, color) = if let Some(err) = &self.error {
+            (err.clone(), ui.visuals().error_fg_color)
+        } else if !self.rows.is_empty() {
+            (trf!("{} results", "결과 {}개", group_digits(self.total)), colors.weak)
         } else if self.searching {
-            tr("Searching…", "검색하는 중…").to_string()
+            (tr("Searching…", "검색하는 중…").to_string(), colors.weak)
         } else if self.index.volumes.is_empty() {
-            tr("Indexing drives…", "드라이브를 인덱싱하는 중…").to_string()
+            (tr("Indexing drives…", "드라이브를 인덱싱하는 중…").to_string(), colors.weak)
         } else {
-            trf!("No results  ·  Alt+Enter {engine}", "결과 없음  ·  Alt+Enter {engine} 검색")
+            (tr("No results", "결과 없음").to_string(), colors.weak)
         };
-        RichText::new(text).size(FOOTER_TEXT).weak()
+        let web = trf!("{}", "{} 검색", self.engine.label());
+        let mut keys = vec![("Alt+Enter", web.as_str())];
+        if !self.rows.is_empty() {
+            keys.extend([
+                ("Shift+Enter", tr("All", "전체")),
+                ("Ctrl+Enter", tr("Folder", "폴더")),
+                ("Enter", tr("Open", "열기")),
+            ]);
+        }
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(16.0, 0.0))).layout(layout), |ui| {
+            for (key, what) in keys {
+                ui.label(RichText::new(what).size(FOOTER_TEXT).color(colors.weak));
+                ui.add_space(5.0);
+                let galley = ui.painter().layout_no_wrap(key.to_string(), FontId::proportional(FOOTER_TEXT - 1.0), colors.text);
+                let (cap, _) = ui.allocate_exact_size(galley.size() + egui::vec2(12.0, 6.0), egui::Sense::hover());
+                ui.painter().rect_filled(cap, 4.0, colors.key);
+                ui.painter().galley(cap.center() - galley.size() / 2.0, galley, colors.text);
+                ui.add_space(12.0);
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(text).size(FOOTER_TEXT).color(color)).truncate());
+            });
+        });
     }
+}
+
+/// The part of the window that shows. On Windows, `winit` moves the content of an undecorated window
+/// down by a pixel, which cuts off its last row.
+fn visible_rect(ctx: &egui::Context) -> egui::Rect {
+    let mut rect = ctx.content_rect();
+    if cfg!(windows) {
+        rect.max.y -= 1.0 / ctx.pixels_per_point();
+    }
+    rect
 }
 
 /// Keeps the bar's window alive. Called on every pass of the main window; the window itself stays
