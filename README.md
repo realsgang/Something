@@ -151,20 +151,6 @@ cargo test --locked
 cargo deny check
 ```
 
-커밋하지 않은 변경까지 포함해 CI의 Linux, macOS 검사를 [Daytona](https://www.daytona.io/docs)
-샌드박스에서 실행할 수 있습니다(`DAYTONA_API_KEY` 설정 필요).
-
-```powershell
-pip install -r tools/daytona/requirements.txt
-python tools/daytona/ci.py           # 또는: linux, macos; --keep은 샌드박스를 남겨 둡니다
-```
-
-Ctrl+C를 누르면 검사를 멈추고 샌드박스를 지웁니다(`--keep`이면 남겨 둡니다). `--macos-region`으로 예약한
-Mac의 지역을 고르며, 지역 목록은 `mac_models.catalog()`로 볼 수 있습니다.
-
-macOS 샌드박스는 Daytona 조직이 예약한 Mac에서 실행됩니다. 예약(또는 자동 예약)이 없으면
-`NO_ACTIVE_RESERVATION` 오류로 실패합니다.
-
 실제 드라이브로 속도를 재려면 다음과 같이 합니다.
 
 ```powershell
