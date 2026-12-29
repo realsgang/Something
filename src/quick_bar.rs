@@ -28,7 +28,8 @@ pub const TITLE: &str = "Something Quick Search";
 const WIDTH: f32 = 640.0;
 const INPUT_HEIGHT: f32 = 52.0;
 const ROW_HEIGHT: f32 = 44.0;
-const FOOTER_HEIGHT: f32 = 26.0;
+const FOOTER_HEIGHT: f32 = 30.0;
+const FOOTER_TEXT: f32 = 13.0;
 /// How many results the bar shows.
 const MAX_ROWS: usize = 8;
 /// How many hits are ranked. Beyond this a query matches so much that ranking all of it would take
@@ -581,7 +582,7 @@ impl QuickBar {
 
     fn footer(&self, visuals: &egui::Visuals) -> RichText {
         if let Some(err) = &self.error {
-            return RichText::new(err).small().color(visuals.error_fg_color);
+            return RichText::new(err).size(FOOTER_TEXT).color(visuals.error_fg_color);
         }
         let text = if !self.rows.is_empty() {
             trf!(
@@ -595,7 +596,7 @@ impl QuickBar {
         } else {
             tr("No results", "결과 없음").to_string()
         };
-        RichText::new(text).small().weak()
+        RichText::new(text).size(FOOTER_TEXT).weak()
     }
 }
 
