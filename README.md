@@ -25,9 +25,9 @@ Something은 [Pierruno](https://pierruno.dev/)의 [Anything](https://github.com/
 수정한 버전(포크)으로, 2026-12-29부터 변경했습니다. 이름과 설정, 색인 폴더가 따로 있어서 두 프로그램을
 함께 설치해 쓸 수 있습니다.
 
-<p align="center"><img src="docs/media/anything-hero.png" alt="검색 결과가 나온 메인 창 (원본 Anything의 화면)"></p>
+<p align="center"><img src="docs/media/something-hero.png" alt="보허를 입력해 보험금 청구서 등을 찾은 Something 메인 창"></p>
 
-<p align="center"><sub>원본 Anything의 화면입니다.</sub></p>
+<p align="center"><sub>글자를 다 치지 않고 <code>보허</code>까지만 입력해도 <code>보험금</code>을 찾습니다. (예시 파일로 찍은 화면)</sub></p>
 
 ## 주요 기능
 
