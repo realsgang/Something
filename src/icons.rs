@@ -288,9 +288,16 @@ fn shell_icon(source: &Source, large: bool) -> Option<egui::ColorImage> {
     // SAFETY: a plain struct for which all zeroes is valid.
     let mut info: SHFILEINFOW = unsafe { std::mem::zeroed() };
     let flags = SHGFI_ICON | how | if large { SHGFI_LARGEICON } else { SHGFI_SMALLICON };
-    // SAFETY: `name` is NUL-terminated and `info` is as large as stated.
-    let found = unsafe { SHGetFileInfoW(name.as_ptr(), attributes, &mut info, size_of::<SHFILEINFOW>() as u32, flags) };
-    if found == 0 || info.hIcon.is_null() {
+    // The shell now and then fails on a busy computer, and succeeds when asked again.
+    let found = (0..4).any(|attempt| {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(50 * attempt));
+        }
+        // SAFETY: `name` is NUL-terminated and `info` is as large as stated.
+        let result = unsafe { SHGetFileInfoW(name.as_ptr(), attributes, &mut info, size_of::<SHFILEINFOW>() as u32, flags) };
+        result != 0 && !info.hIcon.is_null()
+    });
+    if !found {
         return None;
     }
     let image = icon_pixels(info.hIcon);
