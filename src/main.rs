@@ -6,6 +6,8 @@ mod app;
 mod autostart;
 mod editors;
 mod hangul;
+#[cfg(windows)]
+mod helper_task;
 mod hotkey;
 mod i18n;
 mod icons;
@@ -35,6 +37,16 @@ fn main() -> eframe::Result {
     if first.as_ref().is_some_and(|a| a == mft_helper::HELPER_ARG) {
         let pipe = args.next().unwrap_or_default();
         std::process::exit(mft_helper::run_helper(&pipe));
+    }
+    #[cfg(windows)]
+    if let Some(arg) = first.as_ref().and_then(|a| a.to_str()) {
+        if arg == helper_task::TASK_ARG {
+            std::process::exit(mft_helper::run_task_helper());
+        }
+        if arg == helper_task::REGISTER_ARG || arg == helper_task::UNREGISTER_ARG {
+            let sid = args.next().map(|sid| sid.to_string_lossy().into_owned());
+            std::process::exit(helper_task::run_command(arg == helper_task::REGISTER_ARG, sid.as_deref()));
+        }
     }
 
     // Closing the window keeps Something running in the notification area, so starting the same

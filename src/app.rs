@@ -3,6 +3,8 @@
 use crate::actions;
 #[cfg(windows)]
 use crate::autostart;
+#[cfg(windows)]
+use crate::helper_task;
 use crate::editors::{self, Choice, Editor};
 use crate::i18n::{Language, tr};
 use crate::icons::{IconStyle, Icons};
@@ -52,6 +54,7 @@ const KEY_ENGINES: &str = "web_search_engines";
 const KEY_ENGINE: &str = "web_search_engine";
 const KEY_SUGGEST: &str = "web_search_suggestions";
 const KEY_ICONS: &str = "icons";
+const KEY_ALWAYS_FAST: &str = "always_fast_ntfs_indexing";
 const KEY_CLOSE_NOTICE_SHOWN: &str = "close_notice_shown";
 /// Upper end of the "re-index when older than" setting: one week.
 const MAX_AGE_LIMIT_MINUTES: u64 = 10_080;
@@ -441,6 +444,14 @@ pub struct SomethingApp {
     saving: Option<Saving>,
     /// The NTFS helper being started (UAC prompt, connection).
     helper_start: Option<std::sync::mpsc::Receiver<std::io::Result<MftHelper>>>,
+    /// The helper starts with Something, through a scheduled task that asks for nothing (Windows).
+    always_fast: bool,
+    /// That task being set up or removed (UAC prompt): whether it is wanted, and how it went.
+    #[cfg(windows)]
+    always_fast_change: Option<(bool, std::sync::mpsc::Receiver<std::io::Result<()>>)>,
+    /// Something is installed where the task is safe, as it was when Settings was opened.
+    #[cfg(windows)]
+    can_always_be_fast: bool,
     allow_close: bool,
     /// Holds up the end of the session, and quitting on macOS, while there are unsaved edits.
     session_end: Option<SessionEnd>,
@@ -543,6 +554,11 @@ impl SomethingApp {
         let mut app = Self::with_drives(cc, fixed_drives());
         app.language.apply();
         cc.egui_ctx.set_theme(app.theme);
+        // Another copy, not installed where the task is safe, shares the settings but not the task.
+        #[cfg(windows)]
+        if app.always_fast && helper_task::is_protected() && !app.indexer.fast_indexing() {
+            app.start_fast_indexing(&cc.egui_ctx, false);
+        }
         // The hotkey and tray icon exist on Windows only.
         if app.quick_search && cfg!(windows) {
             app.start_background(&cc.egui_ctx);
@@ -656,6 +672,11 @@ impl SomethingApp {
             pending: None,
             saving: None,
             helper_start: None,
+            always_fast: cfg!(windows) && get(KEY_ALWAYS_FAST).is_some_and(|s| s == "1"),
+            #[cfg(windows)]
+            always_fast_change: None,
+            #[cfg(windows)]
+            can_always_be_fast: false,
             allow_close: false,
             session_end: SessionEnd::watch(cc),
             quitting: false,
@@ -1683,16 +1704,25 @@ impl SomethingApp {
         }
     }
 
-    /// Starts the elevated NTFS helper (UAC prompt) on a background thread. The window keeps
-    /// running without administrator rights (FC-18); NTFS drives are re-indexed once it is up.
-    fn start_fast_indexing(&mut self, ctx: &egui::Context) {
+    /// Starts the elevated NTFS helper on a background thread: through its scheduled task if there
+    /// is one, else, when it may `ask`, with a UAC prompt. The window keeps running without
+    /// administrator rights (FC-18); NTFS drives are re-indexed once it is up.
+    fn start_fast_indexing(&mut self, ctx: &egui::Context, ask: bool) {
         if self.helper_start.is_some() {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let repaint = ctx.clone();
+        #[cfg(windows)]
+        let by_task = self.always_fast && helper_task::is_protected();
+        #[cfg(not(windows))]
+        let by_task = self.always_fast;
         let spawned = std::thread::Builder::new().name("start NTFS helper".into()).spawn(move || {
-            let _ = tx.send(MftHelper::launch());
+            let _ = tx.send(match by_task.then(MftHelper::launch_by_task) {
+                Some(Err(e)) if !ask => Err(e),
+                Some(Ok(helper)) => Ok(helper),
+                _ => MftHelper::launch(),
+            });
             repaint.request_repaint();
         });
         match spawned {
@@ -1721,6 +1751,41 @@ impl SomethingApp {
                 self.set_status(tr("Fast NTFS indexing is on: re-indexing NTFS drives…", "빠른 NTFS 인덱싱을 켰습니다. NTFS 드라이브를 다시 인덱싱하는 중…"));
             }
             Err(e) => self.set_status(trf!("Fast NTFS indexing is not available: {e}", "빠른 NTFS 인덱싱을 사용할 수 없습니다: {e}")),
+        }
+    }
+
+    /// Sets up the scheduled task that starts the helper, or removes it, after a UAC prompt.
+    #[cfg(windows)]
+    fn set_always_fast(&mut self, on: bool, ctx: &egui::Context) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let repaint = ctx.clone();
+        let spawned = std::thread::Builder::new().name("set up NTFS helper".into()).spawn(move || {
+            let _ = tx.send(helper_task::set_enabled(on));
+            repaint.request_repaint();
+        });
+        match spawned {
+            Ok(_) => self.always_fast_change = Some((on, rx)),
+            Err(e) => self.set_status(trf!("Could not change fast NTFS indexing: {e}", "빠른 NTFS 인덱싱 설정을 바꿀 수 없습니다: {e}")),
+        }
+    }
+
+    #[cfg(windows)]
+    fn poll_always_fast(&mut self, ctx: &egui::Context) {
+        let Some((on, rx)) = &self.always_fast_change else { return };
+        let (on, result) = match rx.try_recv() {
+            Ok(result) => (*on, result),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => (*on, Err(std::io::Error::other("the thread stopped"))),
+        };
+        self.always_fast_change = None;
+        match result {
+            Ok(()) => {
+                self.always_fast = on;
+                if on && !self.indexer.fast_indexing() {
+                    self.start_fast_indexing(ctx, false);
+                }
+            }
+            Err(e) => self.set_status(trf!("Could not change fast NTFS indexing: {e}", "빠른 NTFS 인덱싱 설정을 바꿀 수 없습니다: {e}")),
         }
     }
 
@@ -1977,7 +2042,7 @@ impl SomethingApp {
                     && ui.add_enabled(self.helper_start.is_none(), egui::Button::new(tr("Fast NTFS indexing (asks for administrator rights)", "빠른 NTFS 인덱싱 (관리자 권한 필요)"))).clicked()
                 {
                     ui.close();
-                    self.start_fast_indexing(ctx);
+                    self.start_fast_indexing(ctx, true);
                 }
                 if ui.button(tr("Settings…", "설정…")).clicked() {
                     self.show_settings = true;
@@ -2118,7 +2183,7 @@ impl SomethingApp {
                         ))
                         .clicked()
                 {
-                    self.start_fast_indexing(ctx);
+                    self.start_fast_indexing(ctx, true);
                 }
                 let statuses: Vec<_> = self.indexer.status.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
                 for s in statuses.iter().rev() {
@@ -2726,7 +2791,10 @@ impl SomethingApp {
         if open && !self.settings_shown {
             // Task Manager can change it too.
             self.autostart = autostart::is_enabled();
+            self.can_always_be_fast = helper_task::is_protected();
         }
+        #[cfg(windows)]
+        let mut always_fast = None;
         if open && !self.settings_shown {
             self.editor_typed = false;
             // Without a thread for it, only the default and a command of one's own are offered.
@@ -2842,6 +2910,25 @@ impl SomethingApp {
                         ui.label(tr("Re-index on startup when older than", "시작할 때 이보다 오래된 인덱스는 다시 만들기:"));
                         ui.add(egui::DragValue::new(&mut self.max_age_minutes).range(0..=MAX_AGE_LIMIT_MINUTES).suffix(tr(" min", "분")));
                     });
+                    #[cfg(windows)]
+                    {
+                        // While Windows asks, the box shows what was asked for.
+                        let mut on = self.always_fast_change.as_ref().map_or(self.always_fast, |(on, _)| *on);
+                        let usable = self.always_fast_change.is_none() && (self.always_fast || self.can_always_be_fast);
+                        let toggled = ui
+                            .add_enabled(usable, egui::Checkbox::new(&mut on, tr("Always use fast NTFS indexing", "빠른 NTFS 인덱싱 항상 사용")))
+                            .on_hover_text(tr(
+                                "Starts the NTFS helper with Something without asking each time. Windows asks once now. \
+                                 Something itself keeps running without administrator rights.",
+                                "Something을 켤 때 NTFS 도우미도 묻지 않고 시작합니다. Windows가 지금 한 번만 묻습니다. \
+                                 Something 자체는 관리자 권한 없이 계속 실행됩니다.",
+                            ))
+                            .changed();
+                        always_fast = toggled.then_some(on);
+                        if !self.always_fast && !self.can_always_be_fast {
+                            ui.weak(tr("Only when Something is installed for all users.", "Something을 모든 사용자용으로 설치했을 때만 쓸 수 있습니다."));
+                        }
+                    }
                     ui.weak(trf!("Cache: {}", "캐시: {}", data_dir().join("index").display()));
                     if ui.button(tr("Delete cached indexes", "저장된 인덱스 삭제")).clicked() {
                         clear_cache = true;
@@ -2887,6 +2974,11 @@ impl SomethingApp {
         // However Settings closed (its button, Esc), the field went with it without losing focus.
         // So it does when another tab is chosen.
         let settings_closed = std::mem::replace(&mut self.settings_shown, open) && !open || self.settings_tab != tab_before;
+
+        #[cfg(windows)]
+        if let Some(on) = always_fast {
+            self.set_always_fast(on, ctx);
+        }
 
         #[cfg(windows)]
         if autostart_toggled {
@@ -3262,6 +3354,8 @@ impl eframe::App for SomethingApp {
         self.poll();
         self.poll_save(ctx);
         self.poll_helper_start();
+        #[cfg(windows)]
+        self.poll_always_fast(ctx);
         self.poll_drives();
         self.poll_shell(ctx);
         self.handle_session_end(ctx);
@@ -3333,6 +3427,7 @@ impl eframe::App for SomethingApp {
         storage.set_string(KEY_EDITOR, editor_to_save(&self.editor, &actions::default_editor()).to_string());
         storage.set_string(KEY_LANGUAGE, self.language.key().into());
         storage.set_string(KEY_THEME, encode_theme(self.theme).into());
+        storage.set_string(KEY_ALWAYS_FAST, if self.always_fast { "1" } else { "0" }.into());
         storage.set_string(KEY_ICONS, self.icons.style().key().into());
         storage.set_string(KEY_EXCLUDED, self.excluded.iter().collect());
         storage.set_string(KEY_MAX_AGE, self.max_age_minutes.to_string());

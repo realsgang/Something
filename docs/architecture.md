@@ -9,6 +9,7 @@
 | `src/watch.rs` | Follows a drive's changes with `ReadDirectoryChangesW` (Windows, no admin) |
 | `src/mft.rs` | NTFS master file table reader (administrator) |
 | `src/mft_helper.rs` | The elevated helper process that runs `mft.rs` for the unelevated window, and its pipe protocol |
+| `src/helper_task.rs` | The scheduled task that starts the helper without a UAC prompt each time (Windows) |
 | `src/walk.rs` | Parallel directory walk (fallback, no admin) |
 | `src/indexer.rs` | Drive discovery and background (re)indexing per drive |
 | `src/memory.rs` | Running out of memory without ending the process: allocations that report it, and the global allocator with its reserve |
@@ -245,6 +246,18 @@ Folder sizes are the sum of all files below them, propagated up the parent chain
   - **Start.** *Fast NTFS indexing* creates a named pipe with a random name, single instance
     (`FILE_FLAG_FIRST_PIPE_INSTANCE`) and local only, then starts `Something.exe --mft-helper
     <pipe>` with the `runas` verb.
+  - **Start without a prompt** (`helper_task.rs`). *Always use fast NTFS indexing* runs
+    `Something.exe --register-helper-task <SID>` elevated (one prompt), which creates the task
+    `Something NTFS helper <SID>` with `schtasks`: run level *highest available*, the user's own
+    interactive token, no trigger. It refuses when it runs as another account than the window
+    (another administrator's password was typed), and when the executable is not below
+    `Program Files`, where a program without administrator rights could replace it. The definition
+    is written next to the executable, so nothing can change it before `schtasks` reads it. The
+    window then starts the task instead of using `runas`. Any program of the user can start the task,
+    so it takes no arguments: the helper connects to a pipe named after its session, and both sides
+    check that the other one runs the same executable file. A program that injects code into the
+    window can still get a drive's file names this way, though not write or read files. The
+    uninstaller runs `--unregister-helper-task`, which removes every user's task.
   - **Connect.** The helper accepts only Something's pipe names. It opens the pipe with
     `SECURITY_IDENTIFICATION`, so whoever serves the pipe cannot impersonate its elevated token,
     and exits unless the pipe's server (`GetNamedPipeServerProcessId`) is the process whose id is

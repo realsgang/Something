@@ -66,5 +66,10 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Name: "{autoprograms}\Something"; Filename: "{app}\Something.exe"
 Name: "{autodesktop}\Something"; Filename: "{app}\Something.exe"; Tasks: desktopicon
 
+[UninstallRun]
+; The scheduled task written by the app (Settings > Always use fast NTFS indexing), which only an
+; install for all users can have.
+Filename: "{app}\Something.exe"; Parameters: "--unregister-helper-task"; Flags: runhidden; RunOnceId: "HelperTask"; Check: IsAdminInstallMode
+
 [Run]
 Filename: "{app}\Something.exe"; Description: "{cm:LaunchProgram,Something}"; Flags: nowait postinstall skipifsilent

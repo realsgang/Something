@@ -4,7 +4,8 @@
 //! them: elevated, every action it takes (opening files, running the editor, writing caches and
 //! backups) would run as administrator on state that unelevated programs of the same user can
 //! change. So the window stays unelevated, and "fast NTFS indexing" starts this small helper
-//! elevated instead (`Something.exe --mft-helper <pipe>`, one UAC prompt).
+//! elevated instead (`Something.exe --mft-helper <pipe>`, one UAC prompt), or without a prompt
+//! through a scheduled task the user agreed to once (`crate::helper_task`).
 //!
 //! The helper only reads volumes. It connects to a named pipe the window created, answers
 //! "index drive X" requests with progress and the index in the cache format, and exits when the
@@ -420,13 +421,30 @@ impl MftHelper {
 
         let pipe = win::create_server(&name)?;
         let process = win::start_elevated(&format!("{HELPER_ARG} {name}"))?;
-        win::wait_connected(&pipe, win::process_id(&process)?, || win::has_exited(&process), CONNECT_TIMEOUT)?;
+        let helper = win::process_id(&process)?;
+        win::wait_connected(&pipe, |pid| pid == helper, || win::has_exited(&process), CONNECT_TIMEOUT)?;
+        Ok(MftHelper::new(std::fs::File::from(pipe)))
+    }
+
+    /// Starts the helper through its scheduled task, without a prompt (see `crate::helper_task`),
+    /// and waits like [`MftHelper::launch`]. The task does not tell which process it started: any
+    /// process of this same executable is taken for the helper.
+    #[cfg(windows)]
+    pub fn launch_by_task() -> io::Result<MftHelper> {
+        let pipe = win::create_server(&task_pipe_name()?)?;
+        crate::helper_task::start()?;
+        win::wait_connected(&pipe, crate::helper_task::runs_this_program, || false, CONNECT_TIMEOUT)?;
         Ok(MftHelper::new(std::fs::File::from(pipe)))
     }
 
     #[cfg(not(windows))]
     pub fn launch() -> io::Result<MftHelper> {
         Err(io::Error::other("NTFS indexing is only available on Windows"))
+    }
+
+    #[cfg(not(windows))]
+    pub fn launch_by_task() -> io::Result<MftHelper> {
+        MftHelper::launch()
     }
 }
 
@@ -435,11 +453,39 @@ impl MftHelper {
 /// Entry point of `Something.exe --mft-helper <pipe>`; returns the process exit code.
 pub fn run_helper(pipe: &std::ffi::OsStr) -> i32 {
     let Some(name) = pipe.to_str().filter(|n| valid_pipe_name(n)) else { return 2 };
-    let Ok(mut conn) = open_client(name) else { return 3 };
+    run(open_client(name, |server| names_window(name, server)))
+}
+
+/// Whether the pipe is named after process `pid`.
+fn names_window(name: &str, pid: u32) -> bool {
+    name.strip_prefix(PIPE_PREFIX).and_then(|rest| rest.split('-').next()?.parse().ok()) == Some(pid)
+}
+
+/// Entry point of the scheduled task, which any program of the user can start. The pipe is the
+/// one window's of this session, and only a window of this same executable is answered: a drive's
+/// file names are not for every program that asks.
+#[cfg(windows)]
+pub fn run_task_helper() -> i32 {
+    run(task_pipe_name().and_then(|name| open_client(&name, crate::helper_task::runs_this_program)))
+}
+
+fn run(window: io::Result<std::fs::File>) -> i32 {
+    let Ok(mut conn) = window else { return 3 };
     match serve(&mut conn, &crate::mft::read_volume) {
         Ok(()) => 0,
         Err(_) => 1,
     }
+}
+
+#[cfg(windows)]
+fn task_pipe_name() -> io::Result<String> {
+    Ok(format!("{PIPE_PREFIX}{}", crate::helper_task::pipe_suffix()?))
+}
+
+/// Runs this program elevated with `params` (UAC prompt), and returns its exit code.
+#[cfg(windows)]
+pub fn run_elevated(params: &str) -> io::Result<i32> {
+    win::exit_code(&win::start_elevated(params)?)
 }
 
 /// Only pipes Something creates: `\\.\pipe\something-mft-<pid>-<hex>`.
@@ -450,11 +496,11 @@ fn valid_pipe_name(name: &str) -> bool {
 
 /// Opens the window's pipe. With `SECURITY_IDENTIFICATION`, the pipe's server (or a program that
 /// took the name first) can learn who connected but cannot act with the helper's elevated token.
-/// While another program holds the pipe, waits for the window to turn it away. The pipe must
-/// belong to the process its name gives: only that Something is answered with a drive's file names,
+/// While another program holds the pipe, waits for the window to turn it away. `is_window` must
+/// accept the process that serves the pipe: only Something is answered with a drive's file names,
 /// not another program that serves a pipe with this name.
 #[cfg_attr(not(windows), allow(clippy::never_loop))]
-fn open_client(name: &str) -> io::Result<std::fs::File> {
+fn open_client(name: &str, is_window: impl Fn(u32) -> bool) -> io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true).write(true);
     #[cfg(windows)]
@@ -471,9 +517,8 @@ fn open_client(name: &str) -> io::Result<std::fs::File> {
             }
             #[cfg(windows)]
             Ok(pipe) => {
-                let window = name.strip_prefix(PIPE_PREFIX).and_then(|rest| rest.split('-').next()?.parse().ok());
-                if window.is_none() || win::server_process_id(&pipe) != window {
-                    return Err(io::Error::other("the pipe does not belong to the Something window it names"));
+                if !win::server_process_id(&pipe).is_some_and(&is_window) {
+                    return Err(io::Error::other("the pipe does not belong to a Something window"));
                 }
                 return Ok(pipe);
             }
@@ -525,10 +570,10 @@ mod win {
         Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
     }
 
-    /// Waits until process `client_pid` has connected, then switches the pipe to blocking I/O.
+    /// Waits until a process that `is_helper` accepts has connected, then switches the pipe to blocking I/O.
     /// Anyone can open the pipe by name, so any other client is disconnected and the wait goes
     /// on: only the helper this window started may talk to it.
-    pub fn wait_connected(pipe: &OwnedHandle, client_pid: u32, gave_up: impl Fn() -> bool, timeout: Duration) -> io::Result<()> {
+    pub fn wait_connected(pipe: &OwnedHandle, is_helper: impl Fn(u32) -> bool, gave_up: impl Fn() -> bool, timeout: Duration) -> io::Result<()> {
         let start = Instant::now();
         loop {
             // SAFETY: a live pipe handle in non-blocking mode; no OVERLAPPED.
@@ -538,7 +583,7 @@ mod win {
             // A nonzero result means the pipe is listening again after a disconnect; only
             // ERROR_PIPE_CONNECTED reports a connected client.
             if ok == 0 && err == ERROR_PIPE_CONNECTED {
-                if client_process_id(pipe) == Some(client_pid) {
+                if client_process_id(pipe).is_some_and(&is_helper) {
                     break;
                 }
                 disconnect(pipe)?;
@@ -618,6 +663,15 @@ mod win {
         Ok(unsafe { OwnedHandle::from_raw_handle(info.hProcess) })
     }
 
+    /// Waits for the process to end.
+    pub fn exit_code(process: &OwnedHandle) -> io::Result<i32> {
+        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE};
+        let mut code = 0u32;
+        // SAFETY: a live process handle and a writable u32.
+        let ok = unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) == WAIT_OBJECT_0 && GetExitCodeProcess(process.as_raw_handle(), &mut code) != 0 };
+        if ok { Ok(code as i32) } else { Err(io::Error::last_os_error()) }
+    }
+
     pub fn has_exited(process: &OwnedHandle) -> bool {
         // SAFETY: a live process handle; zero timeout.
         unsafe { WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_OBJECT_0 }
@@ -632,6 +686,10 @@ mod tests {
     /// A job that was never cancelled.
     static GO: AtomicBool = AtomicBool::new(false);
 
+    fn own(server: u32) -> bool {
+        server == std::process::id()
+    }
+
     fn pipe_name(label: &str) -> String {
         format!("{PIPE_PREFIX}{}-{label}", std::process::id())
     }
@@ -644,8 +702,8 @@ mod tests {
         let name = pipe_name(label);
         let server = win::create_server(&name).unwrap();
         let read = move |letter, progress: &AtomicUsize, total: &AtomicUsize, _: &AtomicBool| read(letter, progress, total);
-        let helper = std::thread::spawn(move || serve(&mut open_client(&name).unwrap(), &read));
-        win::wait_connected(&server, std::process::id(), || false, Duration::from_secs(10)).unwrap();
+        let helper = std::thread::spawn(move || serve(&mut open_client(&name, own).unwrap(), &read));
+        win::wait_connected(&server, |pid| pid == std::process::id(), || false, Duration::from_secs(10)).unwrap();
         (MftHelper::new(std::fs::File::from(server)), helper)
     }
 
@@ -860,8 +918,8 @@ mod tests {
             }
             anyhow::bail!("cancelled")
         };
-        let helper = std::thread::spawn(move || serve(&mut open_client(&name).unwrap(), &read));
-        win::wait_connected(&server, std::process::id(), || false, Duration::from_secs(10)).unwrap();
+        let helper = std::thread::spawn(move || serve(&mut open_client(&name, own).unwrap(), &read));
+        win::wait_connected(&server, |pid| pid == std::process::id(), || false, Duration::from_secs(10)).unwrap();
         let window = MftHelper::new(std::fs::File::from(server));
 
         let (total, cancel) = (AtomicUsize::new(0), AtomicBool::new(false));
@@ -900,14 +958,14 @@ mod tests {
         let release = std::sync::Arc::new(AtomicBool::new(false));
         let hung = std::sync::Arc::clone(&release);
         let helper = std::thread::spawn(move || {
-            let mut conn = open_client(&name).unwrap();
+            let mut conn = open_client(&name, own).unwrap();
             assert_eq!(read_request(&mut conn).unwrap(), Some('C'));
             let deadline = Instant::now() + Duration::from_secs(10);
             while !hung.load(Ordering::Relaxed) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(10));
             }
         });
-        win::wait_connected(&server, std::process::id(), || false, Duration::from_secs(10)).unwrap();
+        win::wait_connected(&server, |pid| pid == std::process::id(), || false, Duration::from_secs(10)).unwrap();
         let mut window = MftHelper::new(std::fs::File::from(server));
         window.idle_timeout = Duration::from_millis(300);
 
@@ -939,8 +997,8 @@ mod tests {
             }
             anyhow::bail!("cancelled")
         };
-        let helper = std::thread::spawn(move || serve(&mut open_client(&name).unwrap(), &read));
-        win::wait_connected(&server, std::process::id(), || false, Duration::from_secs(10)).unwrap();
+        let helper = std::thread::spawn(move || serve(&mut open_client(&name, own).unwrap(), &read));
+        win::wait_connected(&server, |pid| pid == std::process::id(), || false, Duration::from_secs(10)).unwrap();
         let mut window = MftHelper::new(std::fs::File::from(server));
         window.idle_timeout = Duration::from_millis(500);
 
@@ -998,14 +1056,14 @@ mod tests {
         let name = pipe_name("a7");
         let server = win::create_server(&name).unwrap();
         // This test process connects, while the window waits for some other process.
-        let mut impostor = open_client(&name).unwrap();
-        let err = win::wait_connected(&server, std::process::id().wrapping_add(1), || false, Duration::from_millis(500)).unwrap_err();
+        let mut impostor = open_client(&name, own).unwrap();
+        let err = win::wait_connected(&server, |pid| pid == std::process::id().wrapping_add(1), || false, Duration::from_millis(500)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         assert!(impostor.read(&mut [0u8; 1]).is_err(), "the impostor must be disconnected");
         drop(impostor);
 
-        let client = std::thread::spawn(move || open_client(&name));
-        win::wait_connected(&server, std::process::id(), || false, Duration::from_secs(10)).unwrap();
+        let client = std::thread::spawn(move || open_client(&name, own));
+        win::wait_connected(&server, |pid| pid == std::process::id(), || false, Duration::from_secs(10)).unwrap();
         client.join().unwrap().unwrap();
     }
 
@@ -1016,11 +1074,24 @@ mod tests {
         let name = format!("{PIPE_PREFIX}{}-c3", std::process::id().wrapping_add(1));
         let _server = win::create_server(&name).unwrap();
         assert!(valid_pipe_name(&name));
-        assert!(open_client(&name).is_err());
+        assert!(open_client(&name, |server| names_window(&name, server)).is_err());
 
         let name = pipe_name("c4");
         let _server = win::create_server(&name).unwrap();
-        assert!(open_client(&name).is_ok());
+        assert!(open_client(&name, |server| names_window(&name, server)).is_ok());
+    }
+
+    /// The scheduled task can be started by any program of the user: its helper and the window
+    /// each take only a process of this same executable.
+    #[test]
+    fn the_task_helper_only_talks_to_the_same_program() {
+        use crate::helper_task::runs_this_program;
+        let name = task_pipe_name().unwrap();
+        let server = win::create_server(&name).unwrap();
+        assert!(open_client(&name, |_| false).is_err());
+        let client = std::thread::spawn(move || open_client(&name, runs_this_program));
+        win::wait_connected(&server, runs_this_program, || false, Duration::from_secs(10)).unwrap();
+        client.join().unwrap().unwrap();
     }
 
     /// A second server under the same name is refused, so no other program can stand in for
