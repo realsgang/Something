@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A hotkey that opens the main window from anywhere (Windows; Settings, none by default).
 - File icons (Windows): results, the quick search bar and folder previews show the icons Explorer
   shows. Settings can choose simple one-colour icons by kind of file instead (document, picture,
   video, music, archive, program), with yellow folders; Linux and macOS always show those.

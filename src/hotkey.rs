@@ -1,4 +1,4 @@
-//! The system-wide quick search hotkey and the notification area (tray) icon.
+//! The system-wide hotkeys (quick search, main window) and the notification area (tray) icon.
 //!
 //! Both belong to a hidden window on their own thread, because they have to work while the main
 //! window is hidden and `eframe` only runs the app's logic now and then. The hotkey shows the bar
@@ -156,12 +156,31 @@ impl BarSignals {
     }
 }
 
+/// What a hotkey opens.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Opens {
+    Bar,
+    Main,
+}
+
+impl Opens {
+    pub const ALL: [Opens; 2] = [Opens::Bar, Opens::Main];
+
+    /// The hotkey's id for `RegisterHotKey`.
+    fn id(self) -> i32 {
+        self as i32 + 1
+    }
+}
+
+/// The hotkeys by what they open, in the order of [`Opens::ALL`]; `None` for one that is not used.
+pub type Hotkeys = [Option<Hotkey>; 2];
+
 /// What the background thread asks of the app.
 pub enum Event {
     ShowMain,
     Quit,
-    /// The result of registering the hotkey: `Err` holds the reason it does not work.
-    HotkeyRegistered(Result<(), String>),
+    /// The result of registering a hotkey: `Err` holds the reason it does not work.
+    HotkeyRegistered(Opens, Result<(), String>),
 }
 
 #[cfg(windows)]
@@ -173,7 +192,7 @@ pub use stub::{Background, defer_to_running_instance, finish_shutdown, focus_bar
 
 #[cfg(not(windows))]
 mod stub {
-    use super::{BarSignals, Event, Hotkey};
+    use super::{BarSignals, Event, Hotkey, Hotkeys, Opens};
     use eframe::egui;
     use std::sync::Arc;
 
@@ -182,11 +201,11 @@ mod stub {
     }
 
     impl Background {
-        pub fn start(_hotkey: Hotkey, _ctx: egui::Context, _signals: Arc<BarSignals>) -> std::io::Result<Background> {
+        pub fn start(_hotkeys: Hotkeys, _ctx: egui::Context, _signals: Arc<BarSignals>) -> std::io::Result<Background> {
             Err(std::io::ErrorKind::Unsupported.into())
         }
 
-        pub fn set_hotkey(&self, _hotkey: Hotkey) {}
+        pub fn set_hotkey(&self, _opens: Opens, _hotkey: Option<Hotkey>) {}
     }
 
     pub fn defer_to_running_instance(_show: bool) -> bool {
@@ -206,7 +225,7 @@ mod stub {
 
 #[cfg(windows)]
 mod platform {
-    use super::{BarSignals, Event, Hotkey};
+    use super::{BarSignals, Event, Hotkey, Hotkeys, Opens};
     use crate::i18n::tr;
     use crate::quick_bar;
     use crate::trf;
@@ -244,7 +263,6 @@ mod platform {
     };
 
     const CLASS_NAME: &str = "SomethingBackgroundWindow";
-    const HOTKEY_ID: i32 = 1;
     const TRAY_ID: u32 = 1;
     const WM_TRAY: u32 = WM_APP + 1;
     const WM_SET_HOTKEY: u32 = WM_APP + 2;
@@ -270,13 +288,17 @@ mod platform {
         s.encode_utf16().chain([0]).collect()
     }
 
+    /// Changed hotkeys the thread has yet to register, or with an inner `None` to give up.
+    type NextHotkeys = Arc<Mutex<Vec<(Opens, Option<Hotkey>)>>>;
+
     /// The state of the background window, kept by the thread that owns it.
     struct State {
         ctx: egui::Context,
         events: Sender<Event>,
-        next_hotkey: Arc<Mutex<Option<Hotkey>>>,
+        next_hotkeys: NextHotkeys,
         signals: Arc<BarSignals>,
-        registered: Cell<bool>,
+        /// In the order of `Opens::ALL`.
+        registered: [Cell<bool>; 2],
         shutdown_cookie: usize,
         ending: Arc<Ending>,
     }
@@ -342,22 +364,25 @@ mod platform {
             self.ctx.request_repaint();
         }
 
-        fn register(&self, hwnd: HWND, hotkey: Hotkey) {
-            // SAFETY: `hwnd` is the window this thread created; a hotkey that is not registered
-            // only makes the unregister call fail, which is harmless.
-            let registered = unsafe {
-                if self.registered.get() {
-                    UnregisterHotKey(hwnd, HOTKEY_ID);
+        fn register(&self, hwnd: HWND, opens: Opens, hotkey: Option<Hotkey>) {
+            let registered = &self.registered[opens as usize];
+            if registered.replace(false) {
+                // SAFETY: `hwnd` is the window this thread created.
+                unsafe {
+                    UnregisterHotKey(hwnd, opens.id());
                 }
-                RegisterHotKey(hwnd, HOTKEY_ID, hotkey.modifiers as HOT_KEY_MODIFIERS | MOD_NOREPEAT, hotkey.key) != 0
-            };
-            self.registered.set(registered);
-            let result = if registered {
+            }
+            let Some(hotkey) = hotkey else { return };
+            // SAFETY: `hwnd` is the window this thread created.
+            registered.set(unsafe {
+                RegisterHotKey(hwnd, opens.id(), hotkey.modifiers as HOT_KEY_MODIFIERS | MOD_NOREPEAT, hotkey.key) != 0
+            });
+            let result = if registered.get() {
                 Ok(())
             } else {
                 Err(trf!("{hotkey} is not available: {}", "{hotkey} 단축키를 사용할 수 없습니다: {}", io::Error::last_os_error()))
             };
-            self.send(Event::HotkeyRegistered(result));
+            self.send(Event::HotkeyRegistered(opens, result));
         }
 
         fn toggle_bar(&self) {
@@ -561,7 +586,12 @@ mod platform {
     unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         let taskbar_created = TASKBAR_CREATED.get();
         match msg {
-            WM_HOTKEY => with_state(|state| state.toggle_bar()),
+            WM_HOTKEY => with_state(|state| match Opens::ALL.into_iter().find(|opens| opens.id() as WPARAM == wparam) {
+                Some(Opens::Bar) => state.toggle_bar(),
+                // The app takes the foreground, which Windows allows the process that got a hotkey.
+                Some(Opens::Main) => state.send(Event::ShowMain),
+                None => {}
+            }),
             // With icon version 4, the low word of `lparam` is the event.
             WM_TRAY => match lparam as u32 & 0xFFFF {
                 NIN_SELECT | NIN_KEYSELECT => with_state(|state| state.send(Event::ShowMain)),
@@ -580,20 +610,22 @@ mod platform {
                 }
             }),
             WM_SET_HOTKEY => with_state(|state| {
-                let next = state.next_hotkey.lock().unwrap_or_else(|e| e.into_inner()).take();
-                if let Some(hotkey) = next {
-                    state.register(hwnd, hotkey);
+                let next = std::mem::take(&mut *state.next_hotkeys.lock().unwrap_or_else(|e| e.into_inner()));
+                for (opens, hotkey) in next {
+                    state.register(hwnd, opens, hotkey);
                 }
             }),
             WM_SHOW_MAIN => with_state(|state| state.send(Event::ShowMain)),
             WM_DESTROY => {
-                // The hotkey goes first and explicitly: removing the icon waits for Explorer, and
-                // the next thread has to be able to register the hotkey even if this one is still
+                // The hotkeys go first and explicitly: removing the icon waits for Explorer, and
+                // the next thread has to be able to register them even if this one is still
                 // stuck there when it stops waiting.
                 // SAFETY: `hwnd` is the window being destroyed, which still exists here.
                 // Unregistering a hotkey that is not registered only fails.
                 unsafe {
-                    UnregisterHotKey(hwnd, HOTKEY_ID);
+                    for opens in Opens::ALL {
+                        UnregisterHotKey(hwnd, opens.id());
+                    }
                 }
                 with_state(|state| state.ending.reach(Stage::HotkeyReleased));
                 // SAFETY: the window still exists here, and the data identifies the icon it added.
@@ -663,7 +695,7 @@ mod platform {
         /// The window handle as a number: it is only passed to `PostMessageW`, which any thread
         /// may call, also with a window that no longer exists.
         hwnd: isize,
-        next_hotkey: Arc<Mutex<Option<Hotkey>>>,
+        next_hotkeys: NextHotkeys,
         /// What `WM_SHUTDOWN` has to carry to be obeyed.
         shutdown_cookie: usize,
         /// Disconnects if the thread ever ends without being asked to.
@@ -672,10 +704,10 @@ mod platform {
     }
 
     impl Background {
-        pub fn start(hotkey: Hotkey, ctx: egui::Context, signals: Arc<BarSignals>) -> io::Result<Background> {
+        pub fn start(hotkeys: Hotkeys, ctx: egui::Context, signals: Arc<BarSignals>) -> io::Result<Background> {
             let (events_tx, events) = unbounded();
-            let next_hotkey = Arc::new(Mutex::new(None));
-            let next_hotkey_thread = Arc::clone(&next_hotkey);
+            let next_hotkeys = NextHotkeys::default();
+            let next_hotkeys_thread = Arc::clone(&next_hotkeys);
             // `RandomState` is keyed from the system's random generator, so hashing anything with
             // it gives a number other processes cannot guess.
             let shutdown_cookie = RandomState::new().hash_one(()) as usize;
@@ -701,9 +733,9 @@ mod platform {
                 let state = Rc::new(State {
                     ctx,
                     events: events_tx,
-                    next_hotkey: next_hotkey_thread,
+                    next_hotkeys: next_hotkeys_thread,
                     signals,
-                    registered: Cell::new(false),
+                    registered: Default::default(),
                     shutdown_cookie,
                     ending: Arc::clone(&ending_thread),
                 });
@@ -715,7 +747,9 @@ mod platform {
                 if let Some(previous) = previous {
                     previous.wait_for(Stage::HotkeyReleased, SHUTDOWN_WAIT);
                 }
-                state.register(hwnd, hotkey);
+                for (opens, hotkey) in Opens::ALL.into_iter().zip(hotkeys) {
+                    state.register(hwnd, opens, hotkey);
+                }
                 drop(state);
                 add_tray_icon(hwnd);
 
@@ -736,12 +770,13 @@ mod platform {
                 wake.request_repaint();
             })?;
             let hwnd = started.recv().map_err(|_| io::Error::other("the hotkey thread stopped"))??;
-            Ok(Background { hwnd, next_hotkey, shutdown_cookie, events, ending })
+            Ok(Background { hwnd, next_hotkeys, shutdown_cookie, events, ending })
         }
 
-        /// Replaces the hotkey. The outcome arrives as `Event::HotkeyRegistered`.
-        pub fn set_hotkey(&self, hotkey: Hotkey) {
-            *self.next_hotkey.lock().unwrap_or_else(|e| e.into_inner()) = Some(hotkey);
+        /// Replaces a hotkey, or gives it up. The outcome of registering one arrives as
+        /// `Event::HotkeyRegistered`.
+        pub fn set_hotkey(&self, opens: Opens, hotkey: Option<Hotkey>) {
+            self.next_hotkeys.lock().unwrap_or_else(|e| e.into_inner()).push((opens, hotkey));
             // SAFETY: posting to a window that no longer exists fails harmlessly.
             unsafe {
                 PostMessageW(self.hwnd as HWND, WM_SET_HOTKEY, 0, 0);
@@ -891,7 +926,7 @@ mod platform {
 
     #[cfg(test)]
     mod tests {
-        use super::{centered, instance_mutex_name, menu_anchor, take_instance_mutex};
+        use super::*;
         use std::sync::mpsc;
 
         /// Two quick starts both used to find no window and became two full instances. The second
@@ -924,6 +959,40 @@ mod platform {
             assert_eq!(centered(1920, 5760, 640, 96, 144), 1920 + (3840 - 960) / 2);
             // And back, to one left of the primary monitor.
             assert_eq!(centered(-1920, 0, 960, 144, 96), -1280);
+        }
+
+        /// Without the tray icon and the message loop of the real thread.
+        #[test]
+        fn the_main_window_has_a_hotkey_of_its_own() {
+            let hwnd = create_window().unwrap();
+            let (events, received) = unbounded();
+            let state = State {
+                ctx: egui::Context::default(),
+                events,
+                next_hotkeys: NextHotkeys::default(),
+                signals: Arc::default(),
+                registered: Default::default(),
+                shutdown_cookie: 0,
+                ending: Arc::default(),
+            };
+            let hotkey = Hotkey::parse("Ctrl+Alt+Shift+F23").unwrap();
+            state.register(hwnd, Opens::Main, Some(hotkey));
+            assert!(matches!(received.try_recv(), Ok(Event::HotkeyRegistered(Opens::Main, Ok(())))));
+            // Taken now, also for the other one; free again once given up.
+            state.register(hwnd, Opens::Bar, Some(hotkey));
+            assert!(matches!(received.try_recv(), Ok(Event::HotkeyRegistered(Opens::Bar, Err(_)))));
+            state.register(hwnd, Opens::Main, None);
+            state.register(hwnd, Opens::Bar, Some(hotkey));
+            assert!(matches!(received.try_recv(), Ok(Event::HotkeyRegistered(Opens::Bar, Ok(())))));
+
+            STATE.set(Some(Rc::new(state)));
+            // SAFETY: the window belongs to this thread.
+            unsafe {
+                window_proc(hwnd, WM_HOTKEY, Opens::Main.id() as WPARAM, 0);
+                assert!(matches!(received.try_recv(), Ok(Event::ShowMain)));
+                DestroyWindow(hwnd);
+            }
+            STATE.set(None);
         }
 
         #[test]

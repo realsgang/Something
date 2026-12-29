@@ -6,7 +6,7 @@ use crate::autostart;
 use crate::i18n::{Language, tr};
 use crate::icons::{IconStyle, Icons};
 use crate::trf;
-use crate::hotkey::{self, Background, BarSignals, DEFAULT_HOTKEY, Hotkey};
+use crate::hotkey::{self, Background, BarSignals, DEFAULT_HOTKEY, Hotkey, Opens};
 use crate::index::{ATTR_HIDDEN, ATTR_SYSTEM, Index, SortKey, Source, data_dir};
 use crate::indexer::{Drive, Indexer, Phase, Update, fixed_drives};
 use crate::mft_helper::MftHelper;
@@ -41,6 +41,8 @@ const KEY_SORT: &str = "sort";
 const KEY_FOLDERS_LAST: &str = "ignore_folder_sizes";
 const KEY_QUICK_SEARCH: &str = "quick_search";
 const KEY_HOTKEY: &str = "quick_search_hotkey";
+/// Empty while the main window has no hotkey.
+const KEY_MAIN_HOTKEY: &str = "main_window_hotkey";
 const KEY_LANGUAGE: &str = "language";
 const KEY_THEME: &str = "theme";
 const KEY_ICONS: &str = "icons";
@@ -214,6 +216,8 @@ enum HotkeyEdit {
     Keep,
     /// Register this hotkey.
     Apply(Hotkey),
+    /// Use no hotkey.
+    Clear,
     /// The text is no hotkey, for this reason.
     Invalid(String),
 }
@@ -235,6 +239,26 @@ fn hotkey_edit(text: &str, in_effect: Hotkey, works: bool, lost_focus: bool, set
         Ok(hotkey) => HotkeyEdit::Apply(hotkey),
         Err(_) if settings_closed => HotkeyEdit::Keep,
         Err(e) => HotkeyEdit::Invalid(e),
+    }
+}
+
+/// [`hotkey_edit`] for the main window's hotkey, which is optional and must not be the one of `bar`.
+fn main_hotkey_edit(text: &str, in_effect: Option<Hotkey>, bar: Hotkey, works: bool, lost_focus: bool, settings_closed: bool) -> HotkeyEdit {
+    if !lost_focus && !settings_closed {
+        return HotkeyEdit::Wait;
+    }
+    if text.trim().is_empty() {
+        return if in_effect.is_some() { HotkeyEdit::Clear } else { HotkeyEdit::Keep };
+    }
+    match (Hotkey::parse(text), in_effect) {
+        (Ok(hotkey), _) if hotkey == bar && settings_closed => HotkeyEdit::Keep,
+        (Ok(hotkey), _) if hotkey == bar => {
+            HotkeyEdit::Invalid(trf!("{hotkey} already opens quick search", "{hotkey} 키는 이미 빠른 검색창에 쓰고 있습니다"))
+        }
+        (_, Some(in_effect)) => hotkey_edit(text, in_effect, works, lost_focus, settings_closed),
+        (Ok(hotkey), None) => HotkeyEdit::Apply(hotkey),
+        (Err(_), None) if settings_closed => HotkeyEdit::Keep,
+        (Err(e), None) => HotkeyEdit::Invalid(e),
     }
 }
 
@@ -348,6 +372,11 @@ pub struct SomethingApp {
     hotkey: Hotkey,
     /// Why quick search or its hotkey does not work.
     hotkey_error: Option<String>,
+    /// The same for the hotkey that opens the main window, which is optional.
+    main_hotkey: Option<Hotkey>,
+    main_hotkey_text: String,
+    main_hotkey_text_error: Option<String>,
+    main_hotkey_error: Option<String>,
     /// The notice about keeping running is open.
     close_notice: bool,
     close_notice_shown: bool,
@@ -448,6 +477,7 @@ impl SomethingApp {
         let hotkey = get(KEY_HOTKEY)
             .and_then(|s| Hotkey::parse(&s).ok())
             .unwrap_or_else(|| Hotkey::parse(DEFAULT_HOTKEY).expect("the default is valid"));
+        let main_hotkey = get(KEY_MAIN_HOTKEY).and_then(|s| Hotkey::parse(&s).ok());
         let bar_signals = Arc::new(BarSignals::default());
         let (to_main, from_bar) = crossbeam_channel::unbounded();
         let shell_errors = std::sync::mpsc::channel();
@@ -510,6 +540,10 @@ impl SomethingApp {
             hotkey_text_error: None,
             hotkey,
             hotkey_error: None,
+            main_hotkey,
+            main_hotkey_text: main_hotkey.map(|h| h.to_string()).unwrap_or_default(),
+            main_hotkey_text_error: None,
+            main_hotkey_error: None,
             language: get(KEY_LANGUAGE).map(|s| Language::from_key(&s)).unwrap_or_default(),
             theme: get(KEY_THEME).map(|s| decode_theme(&s)).unwrap_or_default(),
             #[cfg(windows)]
@@ -542,7 +576,7 @@ impl SomethingApp {
     // ── Quick search and the background window ──
 
     fn start_background(&mut self, ctx: &egui::Context) {
-        match Background::start(self.hotkey, ctx.clone(), Arc::clone(&self.bar_signals)) {
+        match Background::start([Some(self.hotkey), self.main_hotkey], ctx.clone(), Arc::clone(&self.bar_signals)) {
             Ok(background) => self.background = Some(background),
             Err(e) => self.hotkey_error = Some(trf!("Quick search is not available: {e}", "빠른 검색을 사용할 수 없습니다: {e}")),
         }
@@ -564,10 +598,41 @@ impl SomethingApp {
                 // Without the background thread, the error says why that is not running.
                 if let Some(background) = &self.background {
                     self.hotkey_error = None;
-                    background.set_hotkey(hotkey);
+                    background.set_hotkey(Opens::Bar, Some(hotkey));
                 }
             }
+            HotkeyEdit::Clear => {}
             HotkeyEdit::Invalid(e) => self.hotkey_text_error = Some(e),
+        }
+    }
+
+    /// The same for the main window's hotkey.
+    fn apply_main_hotkey_text(&mut self, lost_focus: bool, settings_closed: bool) {
+        let works = self.main_hotkey_error.is_none();
+        let edit = main_hotkey_edit(&self.main_hotkey_text, self.main_hotkey, self.hotkey, works, lost_focus, settings_closed);
+        let changed = match edit {
+            HotkeyEdit::Wait => return,
+            HotkeyEdit::Invalid(e) => {
+                self.main_hotkey_text_error = Some(e);
+                return;
+            }
+            HotkeyEdit::Keep => false,
+            HotkeyEdit::Apply(hotkey) => {
+                self.main_hotkey = Some(hotkey);
+                true
+            }
+            HotkeyEdit::Clear => {
+                self.main_hotkey = None;
+                true
+            }
+        };
+        self.main_hotkey_text = self.main_hotkey.map(|h| h.to_string()).unwrap_or_default();
+        self.main_hotkey_text_error = None;
+        if changed {
+            self.main_hotkey_error = None;
+            if let Some(background) = &self.background {
+                background.set_hotkey(Opens::Main, self.main_hotkey);
+            }
         }
     }
 
@@ -734,11 +799,14 @@ impl SomethingApp {
             match event {
                 hotkey::Event::ShowMain => self.show_main(ctx),
                 hotkey::Event::Quit => self.quit(ctx),
-                hotkey::Event::HotkeyRegistered(result) => {
+                hotkey::Event::HotkeyRegistered(opens, result) => {
                     if let Err(e) = &result {
                         self.set_status(e.clone());
                     }
-                    self.hotkey_error = result.err();
+                    match opens {
+                        Opens::Bar => self.hotkey_error = result.err(),
+                        Opens::Main => self.main_hotkey_error = result.err(),
+                    }
                 }
             }
         }
@@ -1986,7 +2054,7 @@ impl SomethingApp {
         let mut open = self.show_settings;
         let mut changed_drives: Vec<(char, bool)> = Vec::new();
         let mut clear_cache = false;
-        let (mut quick_toggled, mut hotkey_lost_focus) = (false, false);
+        let (mut quick_toggled, mut hotkey_lost_focus, mut main_hotkey_lost_focus) = (false, false, false);
         #[cfg(windows)]
         let mut autostart_toggled = false;
         #[cfg(windows)]
@@ -2104,13 +2172,28 @@ impl SomethingApp {
                         .on_hover_text(tr("Closing the window then keeps Something running in the notification area; use Exit to quit.", "켜 두면 창을 닫아도 Something이 알림 영역에서 계속 실행됩니다. 끝내려면 종료를 누르세요."))
                         .changed();
                     ui.add_enabled_ui(self.quick_search, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(tr("Hotkey", "단축키"));
+                        egui::Grid::new("hotkeys").num_columns(2).show(ui, |ui| {
+                            ui.label(tr("Quick search hotkey", "빠른 검색창 단축키"));
                             let resp = ui.add(egui::TextEdit::singleline(&mut self.hotkey_text).desired_width(140.0));
                             hotkey_lost_focus = resp.lost_focus();
+                            ui.end_row();
+                            ui.label(tr("Main window hotkey", "메인 창 단축키"));
+                            let resp = ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut self.main_hotkey_text)
+                                        .hint_text(tr("e.g. Ctrl+Alt+Space", "예: Ctrl+Alt+Space"))
+                                        .desired_width(140.0),
+                                )
+                                .on_hover_text(tr("Opens this window from anywhere. Leave it empty for none.", "어디서나 이 창을 엽니다. 쓰지 않으려면 비워 두세요."));
+                            main_hotkey_lost_focus = resp.lost_focus();
+                            ui.end_row();
                         });
                     });
-                    if let Some(err) = self.hotkey_text_error.as_ref().or(self.hotkey_error.as_ref()) {
+                    let errors = [
+                        self.hotkey_text_error.as_ref().or(self.hotkey_error.as_ref()),
+                        self.main_hotkey_text_error.as_ref().or(self.main_hotkey_error.as_ref()),
+                    ];
+                    for err in errors.into_iter().flatten() {
                         ui.colored_label(ui.visuals().error_fg_color, err);
                     }
                 }
@@ -2136,6 +2219,9 @@ impl SomethingApp {
             self.hotkey_text = self.hotkey.to_string();
             self.hotkey_text_error = None;
             self.hotkey_error = None;
+            // The background thread starts with this one, or is about to go.
+            self.apply_main_hotkey_text(false, true);
+            self.main_hotkey_error = None;
             if self.quick_search {
                 self.start_background(ctx);
             } else {
@@ -2143,6 +2229,7 @@ impl SomethingApp {
             }
         } else {
             self.apply_hotkey_text(hotkey_lost_focus, settings_closed);
+            self.apply_main_hotkey_text(main_hotkey_lost_focus, settings_closed);
         }
 
         for (letter, on) in changed_drives {
@@ -2559,6 +2646,7 @@ impl eframe::App for SomethingApp {
         storage.set_string(KEY_QUICK_SEARCH, if self.quick_search { "1" } else { "0" }.into());
         // Not the field's text, which may be half-typed.
         storage.set_string(KEY_HOTKEY, self.hotkey.to_string());
+        storage.set_string(KEY_MAIN_HOTKEY, self.main_hotkey.map(|h| h.to_string()).unwrap_or_default());
         storage.set_string(KEY_CLOSE_NOTICE_SHOWN, if self.close_notice_shown { "1" } else { "0" }.into());
     }
 
@@ -2840,6 +2928,22 @@ mod tests {
         let alt_space = Hotkey::parse("Alt+Space").unwrap();
         assert_eq!(hotkey_edit("Ctrl+", alt_space, true, false, true), HotkeyEdit::Keep);
         assert_eq!(hotkey_edit("Ctrl+", alt_space, false, false, true), HotkeyEdit::Keep);
+    }
+
+    #[test]
+    fn the_main_window_hotkey_is_optional_and_not_the_one_of_the_bar() {
+        let bar = Hotkey::parse("Alt+Space").unwrap();
+        let ctrl_k = Hotkey::parse("Ctrl+K").unwrap();
+        let left = |text, in_effect| main_hotkey_edit(text, in_effect, bar, true, true, false);
+        assert_eq!(left("", None), HotkeyEdit::Keep);
+        assert_eq!(left("Ctrl+K", None), HotkeyEdit::Apply(ctrl_k));
+        assert_eq!(left("ctrl+k", Some(ctrl_k)), HotkeyEdit::Keep);
+        assert_eq!(left(" ", Some(ctrl_k)), HotkeyEdit::Clear);
+        assert!(matches!(left("Ctrl+", None), HotkeyEdit::Invalid(_)));
+        assert!(matches!(left("Alt+Space", Some(ctrl_k)), HotkeyEdit::Invalid(_)));
+        assert_eq!(main_hotkey_edit("Ctrl+K", None, bar, true, false, false), HotkeyEdit::Wait);
+        assert_eq!(main_hotkey_edit("Alt+Space", None, bar, true, false, true), HotkeyEdit::Keep);
+        assert_eq!(main_hotkey_edit("Ctrl+", None, bar, true, false, true), HotkeyEdit::Keep);
     }
 
     /// `Shift+Enter` from the bar used to overwrite the saved options with the defaults.
