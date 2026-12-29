@@ -2525,9 +2525,11 @@ impl SomethingApp {
         egui::Window::new(tr("Search syntax & shortcuts", "검색 문법과 단축키"))
             .id(egui::Id::unique("help"))
             .open(&mut open)
-            .default_width(520.0)
+            .collapsible(false)
+            .fixed_size([560.0, 640.0_f32.min(ctx.content_rect().height() - 60.0)])
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
+                // As wide as the window, so that the scroll bar is at its edge.
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     let rows: &[(&str, &str)] = &[
                         ("foo bar", tr("names containing foo and bar", "foo와 bar가 모두 들어 있는 이름")),
                         ("\"foo bar\"", tr("names containing the exact text foo bar", "foo bar가 그대로 들어 있는 이름")),
