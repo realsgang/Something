@@ -421,6 +421,9 @@ pub struct SomethingApp {
     /// What the user last renamed, before and after, until the index has the new name: the
     /// selection goes along then.
     renamed: Option<(Item, Item)>,
+    /// The paths Del was last used on: when the selected one leaves the results, the next result
+    /// is selected.
+    deleted: HashSet<String>,
     /// The result clicked last: a double-click opens it only if both clicks were on it.
     last_clicked: Option<Item>,
     /// What the context menu, if one is open, was opened on.
@@ -639,6 +642,7 @@ impl SomethingApp {
             #[cfg(windows)]
             renaming: None,
             renamed: None,
+            deleted: HashSet::new(),
             last_clicked: None,
             row_menu: None,
             scroll_to_selected: false,
@@ -1126,6 +1130,7 @@ impl SomethingApp {
             }
             self.search_error = None;
             self.search_time = res.elapsed;
+            let next = if res.row.is_none() { self.next_after_deleted(&res.index, &res.hits, res.sort) } else { None };
             self.hits = res.hits;
             self.shown = res.index;
             let same_query = self.answered.query == self.submitted.query && self.answered.options == self.submitted.options;
@@ -1134,6 +1139,13 @@ impl SomethingApp {
             self.restore_selection(res.row);
             if !same_query || self.selected.is_none() {
                 self.forget_several();
+            }
+            // An unsaved edit of the deleted file keeps the pane.
+            if same_query
+                && !self.pane_locked()
+                && let Some(row) = next
+            {
+                self.select(row);
             }
             // A new query starts without a selection if its results do not have the item.
             self.selection_lost = same_query && (self.selection_lost || had_selection && self.selected_item.is_none());
@@ -1170,6 +1182,27 @@ impl SomethingApp {
         self.submitted = Searched { query: self.query.clone(), options: self.options, sort: self.sort };
         let select = self.selected_item.clone();
         self.latest_generation = self.searcher.submit_selecting(self.index.clone(), &self.query, self.options, self.sort, select);
+    }
+
+    /// The row in the new results `hits` to select when the selected item was deleted with Del: the
+    /// next one of the results shown so far that is still there, or else the one before.
+    fn next_after_deleted(&self, index: &Index, hits: &[Hit], sort: Sort) -> Option<usize> {
+        // Results that went for another reason cost a search each: not many of them are tried.
+        const TRIES: usize = 32;
+        let deleted = |path: &str| {
+            // A deleted folder takes what is below it along.
+            self.deleted.contains(path) || path.match_indices('\\').any(|(end, _)| self.deleted.contains(&path[..end]))
+        };
+        let (row, selected) = (self.selected_row?, self.selected_item.as_ref()?);
+        if !deleted(&selected.path) {
+            return None;
+        }
+        let still_there = |rows: &mut dyn Iterator<Item = usize>| {
+            rows.filter(|&row| !deleted(&self.path_in(row)))
+                .take(TRIES)
+                .find_map(|row| find_row(index, hits, sort, &Item::of(&self.shown, self.hits[row])))
+        };
+        still_there(&mut (row + 1..self.hits.len())).or_else(|| still_there(&mut (0..row).rev()))
     }
 
     /// Moves the selection to the new name of what the user renamed, once the index to be searched
@@ -1467,6 +1500,7 @@ impl SomethingApp {
                     Ok(())
                 } else {
                     let owner = editors::front_window();
+                    self.deleted = paths.iter().cloned().collect();
                     let pace = Arc::clone(&self.indexer.pace);
                     self.shell_in_background(ctx, move || {
                         let result = actions::delete(owner, &paths);
@@ -3938,6 +3972,34 @@ mod tests {
         app.select_also(0);
         update_index(&mut app, &["a0.txt", "a1.txt", "a3.txt"]);
         assert_eq!((selected_name(&app), highlighted(&app)), (Some("a1.txt"), vec!["a0.txt", "a1.txt"]));
+    }
+
+    #[test]
+    fn the_next_result_is_selected_after_a_deletion() {
+        let mut app = app_showing(&["a1.txt", "a2.txt", "a3.txt", "a4.txt", "a5.txt"], "a");
+        let delete = |app: &mut SomethingApp, names: &[&str]| app.deleted = names.iter().map(|name| format!(r"C:\{name}")).collect();
+        app.request_select(1);
+        delete(&mut app, &["a2.txt"]);
+        update_index(&mut app, &["a1.txt", "a2.txt", "a3.txt", "a4.txt", "a5.txt", "a6.txt"]);
+        assert_eq!(selected_name(&app), Some("a2.txt"), "not deleted yet");
+        update_index(&mut app, &["a1.txt", "a3.txt", "a4.txt", "a5.txt"]);
+        assert_eq!((selected_name(&app), highlighted(&app)), (Some("a3.txt"), vec!["a3.txt"]));
+
+        // Several, of which one is still there for a moment: it is not the next one.
+        app.select_to(2);
+        app.request_select(1);
+        app.select_also(2);
+        delete(&mut app, &["a3.txt", "a4.txt"]);
+        app.request_select(1);
+        update_index(&mut app, &["a1.txt", "a4.txt", "a5.txt"]);
+        assert_eq!(highlighted(&app), ["a5.txt"]);
+        // The last one: the one before it.
+        delete(&mut app, &["a5.txt"]);
+        update_index(&mut app, &["a1.txt"]);
+        assert_eq!(selected_name(&app), Some("a1.txt"));
+        // Gone, but not by Del.
+        update_index(&mut app, &["a7.txt"]);
+        assert_eq!(selected_name(&app), None);
     }
 
     /// Saving an edit after a rename must reach the renamed file.

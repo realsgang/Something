@@ -213,7 +213,9 @@ Folder sizes are the sum of all files below them, propagated up the parent chain
     since reads the same to both, yet the published copy still shows it. The window searches it
     again when it is visible, but not before the running search has answered and four times its
     duration (up to 5 s) has passed. The selection is restored by path; after a rename with F2
-    it moves to the new path with the first index that has it, together with an open edit. While the window is hidden
+    it moves to the new path with the first index that has it, together with an open edit.
+    When an item deleted with Del leaves the results, the next one still there is selected, or
+    else the one before (`next_after_deleted`). While the window is hidden
     or minimized, searches wait until it is shown. The replayed batches are kept for the copy
     furthest behind; a copy that missed more than 64 batches, or batches of more than 32 MiB, is
     let go.
