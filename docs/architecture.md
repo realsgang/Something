@@ -330,6 +330,10 @@ its row, as looking through millions of results would hold up the UI thread. If 
 changed meanwhile, the results go back to the searcher for the new item before they are shown.
 Release builds use the Windows GUI subsystem (no console).
 
+The fonts bundled with `egui` cover Latin, Greek and Cyrillic. For other characters, `eframe`'s
+`system_fonts` feature looks up an installed font when one is first drawn (DirectWrite on Windows,
+CoreText on macOS, fontconfig on Linux); on a Korean Windows, Hangul gets a Korean system font.
+
 The preview thread decodes images and text with libraries that end the process when an allocation
 fails, so it first asks for the most memory that can take (`memory::has_room`). Without it, the pane
 shows a message.
