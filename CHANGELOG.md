@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
 ### 추가
 
 - 새 버전이 나오면 창 아래쪽에 **업데이트** 버튼이 나타납니다. Windows에서 설치 파일로 설치했으면, 누르면 내려받아
@@ -994,7 +996,8 @@
   saved to the cache) and lock the real helper out. Anything now checks that the connected
   process is the helper it started, disconnects anyone else and keeps waiting for the helper.
 
-[Unreleased]: https://github.com/realsgang/Something/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/realsgang/Something/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/realsgang/Something/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/realsgang/Something/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/realsgang/Something/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/realsgang/Something/compare/v0.4.0...v0.5.0

@@ -2898,7 +2898,7 @@ dependencies = [
 
 [[package]]
 name = "something"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
