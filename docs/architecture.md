@@ -258,6 +258,12 @@ Folder sizes are the sum of all files below them, propagated up the parent chain
     check that the other one runs the same executable file. A program that injects code into the
     window can still get a drive's file names this way, though not write or read files. The
     uninstaller runs `--unregister-helper-task`, which removes every user's task.
+  - **Uninstalling.** Files in use cannot be deleted, so the uninstaller first runs
+    `Something.exe --quit` (`hotkey.rs`). It posts `WM_CLOSE` to the background window of every
+    other process running the same executable, or to the main window without one, which exits the
+    way the tray menu does, asking about unsaved edits. It waits up to 10 seconds for all of them,
+    the helper included, to end. If some have not, the uninstaller asks whether to retry, and
+    otherwise removes nothing.
   - **Connect.** The helper accepts only Something's pipe names. It opens the pipe with
     `SECURITY_IDENTIFICATION`, so whoever serves the pipe cannot impersonate its elevated token,
     and exits unless the pipe's server (`GetNamedPipeServerProcessId`) is the process whose id is

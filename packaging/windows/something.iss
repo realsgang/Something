@@ -71,5 +71,21 @@ Name: "{autodesktop}\Something"; Filename: "{app}\Something.exe"; Tasks: desktop
 ; install for all users can have.
 Filename: "{app}\Something.exe"; Parameters: "--unregister-helper-task"; Flags: runhidden; RunOnceId: "HelperTask"; Check: IsAdminInstallMode
 
+[Code]
+// Files in use are not deleted, so Something has to exit first. It asks about unsaved edits itself.
+function InitializeUninstall(): Boolean;
+var
+  Code: Integer;
+begin
+  Result := True;
+  while Exec(ExpandConstant('{app}\Something.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code <> 0) do
+    if SuppressibleMsgBox('Something is still running. Save or discard your changes in its window, or have other users sign out, then click Retry.',
+      mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+    begin
+      Result := False;
+      Exit;
+    end;
+end;
+
 [Run]
 Filename: "{app}\Something.exe"; Description: "{cm:LaunchProgram,Something}"; Flags: nowait postinstall skipifsilent

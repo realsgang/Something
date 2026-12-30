@@ -8,6 +8,11 @@
 
 ## [Unreleased]
 
+### 수정
+
+- Something이 실행되는 동안 제거하면 `Something.exe`가 남고 계속 실행되던 문제를 고쳤습니다(Windows). 이제 제거
+  프로그램이 Something을 먼저 종료하며, 저장하지 않은 편집 내용이 있으면 Something이 저장할지 묻습니다.
+
 ## [0.5.0] - 2026-12-30
 
 ### 추가

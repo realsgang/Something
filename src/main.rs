@@ -43,6 +43,9 @@ fn main() -> eframe::Result {
         if arg == helper_task::TASK_ARG {
             std::process::exit(mft_helper::run_task_helper());
         }
+        if arg == hotkey::QUIT_ARG {
+            std::process::exit(if hotkey::quit_running_copies() { 0 } else { 1 });
+        }
         if arg == helper_task::REGISTER_ARG || arg == helper_task::UNREGISTER_ARG {
             let sid = args.next().map(|sid| sid.to_string_lossy().into_owned());
             std::process::exit(helper_task::run_command(arg == helper_task::REGISTER_ARG, sid.as_deref()));

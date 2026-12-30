@@ -187,6 +187,8 @@ pub enum Event {
 
 #[cfg(windows)]
 pub use platform::{Background, defer_to_running_instance, finish_shutdown, focus_bar, hide_bar, show_bar};
+#[cfg(windows)]
+pub use platform::{QUIT_ARG, quit_running_copies};
 
 /// Other platforms have no quick search: `start` fails, so the window just closes as usual.
 #[cfg(not(windows))]
@@ -265,6 +267,10 @@ mod platform {
     };
 
     const CLASS_NAME: &str = "SomethingBackgroundWindow";
+    /// Exits the running copies of this executable; the uninstaller runs it.
+    pub const QUIT_ARG: &str = "--quit";
+    /// How long they have for that. Usually it takes well under a second.
+    const QUIT_WAIT: Duration = Duration::from_secs(10);
     const TRAY_ID: u32 = 1;
     const WM_TRAY: u32 = WM_APP + 1;
     const WM_SET_HOTKEY: u32 = WM_APP + 2;
@@ -827,6 +833,87 @@ mod platform {
             ok
         };
         ok.then(|| String::from_utf16_lossy(&path[..len as usize]))
+    }
+
+    /// Every process running `image`, a lowercase path, but this one.
+    fn running_copies(image: &str) -> Vec<u32> {
+        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+        };
+        let mut pids = Vec::new();
+        // SAFETY: the snapshot is checked before use and closed after it; `entry` is writable and
+        // says how large it is.
+        unsafe {
+            let own_pid = GetCurrentProcessId();
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot == INVALID_HANDLE_VALUE {
+                return pids;
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+            while more {
+                pids.push(entry.th32ProcessID);
+                more = Process32NextW(snapshot, &mut entry) != 0;
+            }
+            CloseHandle(snapshot);
+            pids.retain(|&pid| pid != own_pid);
+        }
+        pids.retain(|&pid| process_image(pid).is_some_and(|i| i.to_lowercase() == image));
+        pids
+    }
+
+    /// Asks the process `pid` to exit, as Exit in the tray menu does: it asks about unsaved edits
+    /// first. Without quick search there is no background window, and closing the main one exits.
+    /// `false` if it has neither window (yet), as the NTFS helper, which ends with its window.
+    fn ask_to_quit(pid: u32) -> bool {
+        let find = |class: Option<&[u16]>, title: Option<&[u16]>| {
+            let text = |text: Option<&[u16]>| text.map_or(std::ptr::null(), <[u16]>::as_ptr);
+            let mut after: HWND = std::ptr::null_mut();
+            loop {
+                // SAFETY: the texts are NUL-terminated and outlive the call; `after` is null or a
+                // window this loop was just given.
+                after = unsafe { FindWindowExW(std::ptr::null_mut(), after, text(class), text(title)) };
+                if after.is_null() {
+                    return None;
+                }
+                let mut owner = 0;
+                // SAFETY: `owner` is a valid place to write the process id to.
+                unsafe { GetWindowThreadProcessId(after, &mut owner) };
+                if owner == pid {
+                    return Some(after);
+                }
+            }
+        };
+        let window = find(Some(&wide(CLASS_NAME)), None).or_else(|| find(None, Some(&wide("Something"))));
+        // SAFETY: plain Win32 call; it fails harmlessly if the window has gone meanwhile.
+        window.is_some_and(|hwnd| unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) } != 0)
+    }
+
+    /// Asks every running copy of this executable to exit, for the uninstaller, which cannot
+    /// delete it before. `false` if some are still there after a while: one asks about unsaved
+    /// edits, or belongs to another user who is signed in.
+    pub fn quit_running_copies() -> bool {
+        // SAFETY: plain Win32 call.
+        let Some(image) = process_image(unsafe { GetCurrentProcessId() }).map(|image| image.to_lowercase()) else { return false };
+        let start = Instant::now();
+        let mut asked = Vec::new();
+        loop {
+            let running = running_copies(&image);
+            if running.is_empty() {
+                return true;
+            }
+            if start.elapsed() >= QUIT_WAIT {
+                return false;
+            }
+            for pid in running {
+                if !asked.contains(&pid) && ask_to_quit(pid) {
+                    asked.push(pid);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     /// If Something is already running, asks it to show its window and returns `true`. Otherwise a
