@@ -3628,8 +3628,10 @@ impl eframe::App for SomethingApp {
         self.update_session_end();
     }
 
+    /// Also called with the input of the quick search bar. `hiding` can outlast the hiding itself:
+    /// on Windows nothing tells `eframe` that the window is hidden.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
-        if self.hiding.is_some() {
+        if self.hiding.is_some() && input.viewport_id == egui::ViewportId::ROOT {
             drop_typing(input);
         }
     }
@@ -4184,6 +4186,21 @@ mod tests {
         input.events.extend([ime("카"), egui::Event::Text("a".into()), released.clone()]);
         drop_typing(&mut input);
         assert_eq!(input.events, [released]);
+    }
+
+    /// Nothing could be typed into the bar once the main window had been closed.
+    #[test]
+    fn typing_reaches_the_quick_search_bar_while_the_main_window_is_hidden() {
+        let mut app = app_showing(&["a1.txt"], "");
+        let ctx = egui::Context::default();
+        app.hiding = Some(Hiding::Hidden);
+        let mut typed_into = |viewport_id| {
+            let mut input = egui::RawInput { viewport_id, events: vec![egui::Event::Text("a".into())], ..Default::default() };
+            eframe::App::raw_input_hook(&mut app, &ctx, &mut input);
+            input.events.len()
+        };
+        assert_eq!(typed_into(quick_bar::viewport_id()), 1);
+        assert_eq!(typed_into(egui::ViewportId::ROOT), 0);
     }
 
     #[test]
