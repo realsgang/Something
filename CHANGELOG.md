@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-30
+
 ### 수정
 
 - 메인 창을 한 번 닫은 뒤에는 빠른 검색창에 글자를 입력할 수 없던 문제를 고쳤습니다(Windows).
@@ -981,7 +983,8 @@
   saved to the cache) and lock the real helper out. Anything now checks that the connected
   process is the helper it started, disconnects anyone else and keeps waiting for the helper.
 
-[Unreleased]: https://github.com/realsgang/Something/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/realsgang/Something/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/realsgang/Something/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/realsgang/Something/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/realsgang/Something/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/realsgang/Something/compare/v0.3.1...v0.4.0
