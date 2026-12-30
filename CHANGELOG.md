@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
 ### 추가
 
 - 설정 → 인덱스에서 **검색에서 뺄 폴더**를 정합니다. `node_modules`처럼 이름을 적으면 그 이름의 폴더를 모두,
@@ -975,7 +977,8 @@
   saved to the cache) and lock the real helper out. Anything now checks that the connected
   process is the helper it started, disconnects anyone else and keeps waiting for the helper.
 
-[Unreleased]: https://github.com/realsgang/Something/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/realsgang/Something/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/realsgang/Something/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/realsgang/Something/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/realsgang/Something/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/realsgang/Something/compare/v0.3.0...v0.3.1
