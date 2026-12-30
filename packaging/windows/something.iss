@@ -72,6 +72,24 @@ Name: "{autodesktop}\Something"; Filename: "{app}\Something.exe"; Tasks: desktop
 Filename: "{app}\Something.exe"; Parameters: "--unregister-helper-task"; Flags: runhidden; RunOnceId: "HelperTask"; Check: IsAdminInstallMode
 
 [Code]
+// Started by Something itself to update it (src/update.rs).
+function Updating(): Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
+
+// It exits by itself, which saves its settings; CloseApplications would end it. Older versions do not
+// know --quit, but they do not start an update either.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+  if Updating() and FileExists(ExpandConstant('{app}\Something.exe')) then
+    if Exec(ExpandConstant('{app}\Something.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code <> 0) then
+      Result := 'Something is still running. Save or discard your changes in its window, or have other users sign out, then update again.';
+end;
+
 // Files in use are not deleted, so Something has to exit first. It asks about unsaved edits itself.
 function InitializeUninstall(): Boolean;
 var
@@ -89,3 +107,5 @@ end;
 
 [Run]
 Filename: "{app}\Something.exe"; Description: "{cm:LaunchProgram,Something}"; Flags: nowait postinstall skipifsilent
+; As the user, not with the installer's administrator rights.
+Filename: "{app}\Something.exe"; Flags: nowait runasoriginaluser; Check: Updating

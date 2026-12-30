@@ -16,7 +16,9 @@
 | `src/memory.rs` | Running out of memory without ending the process: allocations that report it, and the global allocator with its reserve |
 | `src/search.rs` | Query language, parallel filtering, cross-drive merge, background searcher |
 | `src/icons.rs` | File icons: Windows' own (`SHGetFileInfoW`), loaded on threads and cached, or simple glyphs by kind |
-| `src/suggest.rs` | Google's suggestions for the bar: a worker that asks once the typing pauses (WinHTTP, no cookies), and what is not sent |
+| `src/suggest.rs` | Google's suggestions for the bar: a worker that asks once the typing pauses, and what is not sent |
+| `src/http.rs` | Getting a file over https: WinHTTP without cookies on Windows, `curl` elsewhere |
+| `src/update.rs` | Looking for new versions, and installing them on Windows |
 | `src/web_search.rs` | The search engines of the bar's web search and their addresses |
 | `src/i18n.rs` | The language of the interface; `tr` and `trf!` take the English and the Korean text side by side |
 | `src/autostart.rs` | Starting with Windows (the user's `Run` registry key), and keeping the main window off the screen (cloaked) for its first frame then and while its search is emptied on closing |
@@ -265,6 +267,16 @@ Folder sizes are the sum of all files below them, propagated up the parent chain
     way the tray menu does, asking about unsaved edits. It waits up to 10 seconds for all of them,
     the helper included, to end. If some have not, the uninstaller asks whether to retry, and
     otherwise removes nothing.
+  - **Updating.** `update.rs` reads the newest release's `SHA256SUMS`
+    (`releases/latest/download/`), whose file names tell the version. `install` downloads the
+    installer to `update` in the data folder, opens it so that nobody can write, rename or delete
+    it, checks the checksum through that handle and keeps it open while the installer runs:
+    another program could otherwise swap the file before the user lets it have administrator
+    rights. The checksum comes from where the installer does, so it only shows that the download is
+    whole. The installer runs with `/SILENT /UPDATE=1`, asks Windows for the rights itself, exits
+    Something with `--quit` (so declining the prompt leaves it running) and starts it again as the
+    user. Only a copy with Inno Setup's `unins000.exe` beside it installs; others open the
+    release's page.
   - **Connect.** The helper accepts only Something's pipe names. It opens the pipe with
     `SECURITY_IDENTIFICATION`, so whoever serves the pipe cannot impersonate its elevated token,
     and exits unless the pipe's server (`GetNamedPipeServerProcessId`) is the process whose id is

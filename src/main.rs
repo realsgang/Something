@@ -11,6 +11,7 @@ mod hangul;
 #[cfg(windows)]
 mod helper_task;
 mod hotkey;
+mod http;
 mod i18n;
 mod icons;
 mod index;
@@ -27,6 +28,7 @@ mod walk;
 #[cfg(windows)]
 mod watch;
 mod suggest;
+mod update;
 mod web_search;
 
 use eframe::egui;

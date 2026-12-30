@@ -18,6 +18,7 @@ use crate::preview::{Content, Preview, PreviewLoader, SaveError};
 use crate::quick_bar::{self, QuickBar};
 use crate::search::{Hit, Item, SearchOptions, Searcher, Sort, find_hit, find_row, left_out_folder};
 use crate::session_end::SessionEnd;
+use crate::update::{self, Release};
 use crate::web_search::Engines;
 use crate::util::{format_local, format_size, fs_path, group_digits, native_separators, volume_name, win32_alias};
 use eframe::egui::{self, Align, Color32, Key, Layout, Modifiers, RichText};
@@ -54,6 +55,7 @@ const KEY_THEME: &str = "theme";
 const KEY_ENGINES: &str = "web_search_engines";
 const KEY_ENGINE: &str = "web_search_engine";
 const KEY_SUGGEST: &str = "web_search_suggestions";
+const KEY_CHECK_UPDATES: &str = "check_updates";
 const KEY_ICONS: &str = "icons";
 const KEY_ALWAYS_FAST: &str = "always_fast_ntfs_indexing";
 const KEY_CLOSE_NOTICE_SHOWN: &str = "close_notice_shown";
@@ -91,6 +93,8 @@ enum Pending {
     /// Nothing but the question itself: signing out or shutting down is held up until the edits
     /// are saved or discarded, and the user then starts it again.
     SessionEnd,
+    #[cfg(windows)]
+    Update,
 }
 
 /// How many left-out folders Settings shows at once.
@@ -514,6 +518,17 @@ pub struct SomethingApp {
     window: Option<isize>,
     hiding: Option<Hiding>,
 
+    /// Looks for new versions; not running in tests.
+    checker: Option<update::Checker>,
+    /// It does so by itself.
+    check_updates: bool,
+    /// The version to update to, once found.
+    newer: Option<Release>,
+    /// The new version being downloaded and installed: ends only when that failed, as otherwise
+    /// the installer ends Something.
+    #[cfg(windows)]
+    updating: Option<std::sync::mpsc::Receiver<std::io::Result<()>>>,
+
     editor: String,
     /// The installed editors, once looked for; Settings looks again whenever it opens.
     editors: Option<Vec<Editor>>,
@@ -571,6 +586,9 @@ impl SomethingApp {
         let mut app = Self::with_drives(cc, fixed_drives());
         app.language.apply();
         cc.egui_ctx.set_theme(app.theme);
+        let ctx = cc.egui_ctx.clone();
+        // Without a thread for it nothing is found; Something works all the same.
+        app.checker = update::Checker::start(app.check_updates, move || ctx.request_repaint()).ok();
         // Another copy, not installed where the task is safe, shares the settings but not the task.
         #[cfg(windows)]
         if app.always_fast && helper_task::is_protected() && !app.indexer.fast_indexing() {
@@ -728,6 +746,11 @@ impl SomethingApp {
             #[cfg(windows)]
             window: None,
             hiding: None,
+            checker: None,
+            check_updates: get(KEY_CHECK_UPDATES).is_none_or(|s| s != "0"),
+            newer: None,
+            #[cfg(windows)]
+            updating: None,
             close_notice: false,
             close_notice_shown: get(KEY_CLOSE_NOTICE_SHOWN).is_some_and(|s| s == "1"),
             editor,
@@ -1118,6 +1141,92 @@ impl SomethingApp {
                     }
                 }
             }
+        }
+    }
+
+    // ── New versions ──
+
+    fn poll_updates(&mut self) {
+        while let Some(checked) = self.checker.as_ref().and_then(|c| c.results.try_recv().ok()) {
+            match checked.newer {
+                Ok(newer) => {
+                    if checked.asked {
+                        self.set_status(match &newer {
+                            Some(release) => trf!("Version {} is available", "{} 버전이 나왔습니다", release.version),
+                            None => trf!("This is the newest version ({})", "최신 버전입니다 ({})", update::VERSION),
+                        });
+                    }
+                    self.newer = newer;
+                }
+                Err(e) if checked.asked => self.set_status(trf!("Could not look for a new version: {e}", "새 버전을 확인할 수 없습니다: {e}")),
+                // It tries again by itself.
+                Err(_) => {}
+            }
+        }
+        #[cfg(windows)]
+        if let Some(updating) = &self.updating
+            && let Ok(result) = updating.try_recv()
+        {
+            self.updating = None;
+            if let Err(e) = result {
+                self.set_status(trf!("Not updated: {e}", "업데이트하지 못했습니다: {e}"));
+            }
+        }
+    }
+
+    /// Installs the new version, or shows its page where the user has to do that.
+    fn update(&mut self, ctx: &egui::Context) {
+        let Some(release) = self.newer.clone() else { return };
+        #[cfg(windows)]
+        if update::can_install() {
+            if self.updating.is_some() {
+                return;
+            }
+            // Something exits for it.
+            if let Some(saving) = self.saving.as_mut() {
+                saving.then = Some(Pending::Update);
+                return;
+            }
+            if self.has_unsaved() {
+                self.pending = Some(Pending::Update);
+                return;
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            let repaint = ctx.clone();
+            let install = move || {
+                let _ = tx.send(update::install(&release));
+                repaint.request_repaint();
+            };
+            match std::thread::Builder::new().name("update".into()).spawn(install) {
+                Ok(_) => self.updating = Some(rx),
+                Err(e) => self.set_status(trf!("Not updated: {e}", "업데이트하지 못했습니다: {e}")),
+            }
+            return;
+        }
+        if let Err(e) = self.shell_in_background(ctx, move || actions::open_url(&release.page())) {
+            self.set_status(trf!("Failed: {e}", "실패: {e}"));
+        }
+    }
+
+    fn update_button(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let Some(version) = self.newer.as_ref().map(|release| release.version) else { return };
+        ui.separator();
+        #[cfg(windows)]
+        if self.updating.is_some() {
+            ui.spinner();
+            ui.label(trf!("Updating to {version}…", "{version}(으)로 업데이트하는 중…"));
+            return;
+        }
+        let (label, tip) = if update::can_install() {
+            (
+                trf!("Update to {version}", "{version}(으)로 업데이트"),
+                tr("Downloads and installs it, and starts Something again. Windows may ask for permission.", "내려받아 설치하고 Something을 다시 켭니다. Windows가 권한을 물을 수 있습니다."),
+            )
+        } else {
+            (trf!("Version {version} is available", "{version} 버전이 나왔습니다"), tr("Opens the download page", "다운로드 페이지를 엽니다"))
+        };
+        if ui.add(egui::Button::new(RichText::new(label).strong()).small()).on_hover_text(tip).clicked() {
+            self.update(ctx);
         }
     }
 
@@ -1898,6 +2007,8 @@ impl SomethingApp {
                         self.select_pending(&item);
                     }
                     Some(Pending::Close) => self.close_window(ctx),
+                    #[cfg(windows)]
+                    Some(Pending::Update) => self.update(ctx),
                     Some(Pending::SessionEnd) => self.set_status(trf!("Saved {name}. You can sign out or shut down now.", "{name} 저장됨. 이제 로그아웃하거나 시스템을 종료해도 됩니다.")),
                     None => {}
                 }
@@ -2122,6 +2233,15 @@ impl SomethingApp {
                     self.show_help = true;
                     ui.close();
                 }
+                ui.separator();
+                if let Some(checker) = &self.checker
+                    && ui.button(tr("Check for updates", "업데이트 확인")).clicked()
+                {
+                    checker.check_now();
+                    self.set_status(tr("Looking for a new version…", "새 버전을 확인하는 중…"));
+                    ui.close();
+                }
+                ui.weak(format!("Something {}", update::VERSION));
             });
         });
     }
@@ -2214,6 +2334,7 @@ impl SomethingApp {
                     ui.ctx().request_repaint_after(left);
                 }
             }
+            self.update_button(ui, ctx);
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if cfg!(windows)
@@ -2655,6 +2776,8 @@ impl SomethingApp {
                 self.select_pending(&item);
             }
             Some(Pending::Close) if closing => self.close_window(ctx),
+            #[cfg(windows)]
+            Some(Pending::Update) => self.update(ctx),
             _ => {}
         }
     }
@@ -3087,6 +3210,21 @@ impl SomethingApp {
                     }
 
                     self.editor_settings(ui);
+                    ui.add_space(10.0);
+
+                    ui.strong(tr("Updates", "업데이트"));
+                    if ui
+                        .checkbox(&mut self.check_updates, tr("Look for new versions automatically", "새 버전 자동 확인"))
+                        .on_hover_text(tr(
+                            "Asks GitHub for the newest version at every start and once a day. Nothing is installed without you.",
+                            "켤 때마다, 그리고 하루에 한 번 GitHub에서 최신 버전을 확인합니다. 묻지 않고 설치하지는 않습니다.",
+                        ))
+                        .changed()
+                        && let Some(checker) = &self.checker
+                    {
+                        checker.set_automatic(self.check_updates);
+                    }
+                    ui.weak(trf!("This is version {}", "현재 버전 {}", update::VERSION));
                 }
 
                 if self.settings_tab == SettingsTab::Index {
@@ -3573,6 +3711,7 @@ impl eframe::App for SomethingApp {
         self.poll();
         self.poll_save(ctx);
         self.poll_helper_start();
+        self.poll_updates();
         #[cfg(windows)]
         self.poll_always_fast(ctx);
         self.poll_drives();
@@ -3672,6 +3811,7 @@ impl eframe::App for SomethingApp {
         storage.set_string(KEY_HOTKEY, self.hotkey.to_string());
         storage.set_string(KEY_ENGINES, self.engines.own_to_save());
         storage.set_string(KEY_ENGINE, self.engines.chosen_to_save());
+        storage.set_string(KEY_CHECK_UPDATES, if self.check_updates { "1" } else { "0" }.into());
         storage.set_string(KEY_SUGGEST, if self.suggest { "1" } else { "0" }.into());
         storage.set_string(KEY_MAIN_HOTKEY, self.main_hotkey.map(|h| h.to_string()).unwrap_or_default());
         storage.set_string(KEY_CLOSE_NOTICE_SHOWN, if self.close_notice_shown { "1" } else { "0" }.into());
@@ -3707,6 +3847,27 @@ mod tests {
         let index = replace_drive(&mut drives, &index, drive('C', 2));
         assert_eq!(drives, [drive('C', 2), drive('D', 5)]);
         assert_eq!(index.volumes.iter().map(|v| v.letter).collect::<Vec<_>>(), ['D']);
+    }
+
+    #[test]
+    fn a_new_version_is_offered_and_only_an_asked_check_is_answered() {
+        let mut app = app_showing(&[], "");
+        let (tx, checker) = update::Checker::answering();
+        app.checker = Some(checker);
+        let mut after = |asked, newer: Result<Option<&str>, &str>| {
+            let newer = newer.map(|v| v.map(Release::test)).map_err(std::io::Error::other);
+            tx.send(update::Checked { asked, newer }).unwrap();
+            app.status = None;
+            app.poll_updates();
+            (app.newer.as_ref().map(|r| r.version.to_string()), app.status.as_ref().map(|(text, _)| text.clone()))
+        };
+        assert_eq!(after(false, Err("offline")), (None, None));
+        assert!(after(true, Err("offline")).1.unwrap().contains("offline"));
+        assert_eq!(after(false, Ok(None)), (None, None));
+        assert!(after(true, Ok(None)).1.unwrap().contains(update::VERSION));
+        assert_eq!(after(false, Ok(Some("99.1.2"))), (Some("99.1.2".into()), None));
+        assert_eq!(after(false, Err("offline")).0.unwrap(), "99.1.2", "what was found stays");
+        assert!(after(true, Ok(Some("99.1.3"))).1.unwrap().contains("99.1.3"));
     }
 
     /// The app without drives, showing the results of `query` on an index with these files in `C:\`.

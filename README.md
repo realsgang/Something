@@ -45,6 +45,8 @@ Something은 [Pierruno](https://pierruno.dev/)의 [Anything](https://github.com/
 - **바로 시작.** 색인을 디스크에 저장해 두고 백그라운드에서 새로 고칩니다.
 - **실시간 반영 (Windows).** Something이 실행되는 동안 새로 만들거나 지우거나 이름을 바꾼 파일이 보통 0.2초 안에
   결과에 나타납니다. 다시 색인하거나 관리자 권한을 줄 필요가 없습니다.
+- **간편한 업데이트.** 새 버전이 나오면 창 아래쪽에 버튼이 나타납니다. Windows에서는 누르면 설치하고 다시 켭니다.
+  최신 버전을 GitHub에서 확인하며, 설정에서 끌 수 있습니다.
 - **Everything 방식의 검색어.** 필터, 와일드카드, 연산자를 함께 쓸 수 있습니다.
 
   | 검색어 | 찾는 것 |
@@ -175,7 +177,8 @@ CI([`.github/workflows/ci.yml`](.github/workflows/ci.yml))는 Windows(디버그�
    `git tag -a vX.Y.Z -m "Something vX.Y.Z"; git push origin vX.Y.Z`
 
 태그를 올리면 [`.github/workflows/release.yml`](.github/workflows/release.yml)이 실행됩니다. 태그가
-`Cargo.toml`과 맞는지 확인하고, 설치 파일을 만들어 `SHA256SUMS`와 함께 GitHub 릴리즈로 공개합니다. 릴리즈
+`Cargo.toml`과 맞는지 확인하고, 설치 파일을 만들어 `SHA256SUMS`와 함께 GitHub 릴리즈로 공개합니다. 설치된
+Something은 최신 릴리즈의 `SHA256SUMS`를 읽어 새 버전을 찾으므로, 이 파일과 설치 파일의 이름을 바꾸지 마세요. 릴리즈
 설명은 변경 기록의 해당 버전 내용입니다. `-`가 든 버전(`1.0.0-rc.1`)은 최신 릴리즈가 아니라 시험판으로
 공개됩니다. Linux 패키지에서는 이를 `1.0.0~rc.1`로 적으며, 패키지 관리자는 이것을 `1.0.0`보다 앞선 버전으로
 봅니다.

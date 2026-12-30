@@ -133,73 +133,12 @@ fn fetch(_query: &str) -> Option<String> {
 /// Google's reply, or `None` when there is none to be had: suggestions are not worth an error.
 #[cfg(windows)]
 fn fetch(query: &str) -> Option<String> {
-    use crate::i18n::tr;
-    use crate::web_search::encode;
-    use std::ffi::c_void;
-    use std::ptr::{null, null_mut};
-    use windows_sys::Win32::Networking::WinHttp::{
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_DISABLE_COOKIES, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_DISABLE_FEATURE,
-        WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
-        WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
-    };
-
     /// Replies are about one kilobyte.
     const MAX_REPLY: usize = 64 * 1024;
-    const TIMEOUT_MS: i32 = 3000;
-
-    struct Handle(*mut c_void);
-    impl Handle {
-        fn new(handle: *mut c_void) -> Option<Self> {
-            (!handle.is_null()).then_some(Self(handle))
-        }
-    }
-    impl Drop for Handle {
-        fn drop(&mut self) {
-            // SAFETY: a handle WinHTTP gave, closed only here.
-            unsafe {
-                WinHttpCloseHandle(self.0);
-            }
-        }
-    }
-
-    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (agent, host, verb) = (wide("Something"), wide("suggestqueries.google.com"), wide("GET"));
-    let language = tr("en", "ko");
-    let path = wide(&format!("/complete/search?client=firefox&ie=utf-8&oe=utf-8&hl={language}&q={}", encode(query)));
-    // SAFETY: the strings are NUL-terminated and outlive the calls, the handles are open (and are
-    // closed in reverse order), and the buffers are as large as stated.
-    unsafe {
-        let session = Handle::new(WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0))?;
-        WinHttpSetTimeouts(session.0, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS, TIMEOUT_MS);
-        let server = Handle::new(WinHttpConnect(session.0, host.as_ptr(), 443, 0))?;
-        let request =
-            Handle::new(WinHttpOpenRequest(server.0, verb.as_ptr(), path.as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE))?;
-        let cookies = WINHTTP_DISABLE_COOKIES;
-        WinHttpSetOption(request.0, WINHTTP_OPTION_DISABLE_FEATURE, (&raw const cookies).cast(), 4);
-        if WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(request.0, null_mut()) == 0 {
-            return None;
-        }
-        let (mut status, mut size) = (0u32, 4u32);
-        let what = WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER;
-        if WinHttpQueryHeaders(request.0, what, null(), (&raw mut status).cast(), &mut size, null_mut()) == 0 || status != 200 {
-            return None;
-        }
-        let mut reply = Vec::new();
-        let mut part = [0u8; 4096];
-        loop {
-            let mut read = 0;
-            if WinHttpReadData(request.0, part.as_mut_ptr().cast(), part.len() as u32, &mut read) == 0 {
-                return None;
-            }
-            if read == 0 {
-                return String::from_utf8(reply).ok();
-            }
-            reply.extend_from_slice(&part[..read as usize]);
-            if reply.len() > MAX_REPLY {
-                return None;
-            }
-        }
-    }
+    let language = crate::i18n::tr("en", "ko");
+    let path = format!("/complete/search?client=firefox&ie=utf-8&oe=utf-8&hl={language}&q={}", crate::web_search::encode(query));
+    let reply = crate::http::get("suggestqueries.google.com", &path, MAX_REPLY, Duration::from_secs(3)).ok()?;
+    String::from_utf8(reply).ok()
 }
 
 #[cfg(test)]
