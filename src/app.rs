@@ -824,6 +824,16 @@ impl SomethingApp {
         }
     }
 
+    /// Whether the window is shown (perhaps behind others): not hidden, nor minimized. On Windows
+    /// `eframe` is not told that a window is hidden, so the window itself is asked.
+    fn on_screen(&self, ctx: &egui::Context) -> bool {
+        #[cfg(windows)]
+        if self.window.is_some_and(|window| !autostart::is_shown(window)) {
+            return false;
+        }
+        ctx.input(|i| i.viewport().visible() != Some(false) && i.viewport().minimized != Some(true))
+    }
+
     fn show_main(&mut self, ctx: &egui::Context) {
         self.end_hiding(ctx);
         #[cfg(windows)]
@@ -835,6 +845,8 @@ impl SomethingApp {
         ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
         self.focus_search = true;
+        // It is by the next pass. A search that waited for that starts in this one.
+        self.window_visible = true;
     }
 
     /// Edits that would be lost if the program ended now.
@@ -883,8 +895,7 @@ impl SomethingApp {
 
     /// Finishes closing the window, now that no edits stand in the way.
     fn close_window(&mut self, ctx: &egui::Context) {
-        let visible = ctx.input(|i| i.viewport().visible()) != Some(false);
-        match close_step(self.background.is_some(), self.quitting, self.close_notice_shown, visible) {
+        match close_step(self.background.is_some(), self.quitting, self.close_notice_shown, self.on_screen(ctx)) {
             CloseStep::Exit => {
                 self.allow_close = true;
                 ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Close);
@@ -1036,10 +1047,7 @@ impl SomethingApp {
     /// The main window's hotkey. A window behind others comes to the front: closing it there would
     /// look as if nothing had happened.
     fn toggle_main(&mut self, ctx: &egui::Context) {
-        let in_front = ctx.input(|i| {
-            let window = i.viewport();
-            window.focused == Some(true) && window.visible() != Some(false) && window.minimized != Some(true)
-        });
+        let in_front = self.on_screen(ctx) && ctx.input(|i| i.viewport().focused) == Some(true);
         if in_front && self.hiding.is_none() {
             self.close_by_key(ctx);
         } else {
@@ -3548,8 +3556,8 @@ impl eframe::App for SomethingApp {
     /// Also runs while the window is hidden, when `ui` does not: everything that has to keep going
     /// then (the tray icon, indexing for the bar, closing) belongs here.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.window_visible = ctx.input(|i| i.viewport().visible() != Some(false) && i.viewport().minimized != Some(true));
-        self.indexer.pace.set_visible(self.window_visible);
+        self.window_visible = self.on_screen(ctx);
+        self.indexer.pace.set_visible(self.window_visible || self.bar_signals.is_shown());
         // Hidden by now, so nothing flashes up when the window may be drawn again.
         #[cfg(windows)]
         if !self.start_hidden && ctx.input(|i| i.viewport().visible()) == Some(false) {
@@ -3628,8 +3636,7 @@ impl eframe::App for SomethingApp {
         self.update_session_end();
     }
 
-    /// Also called with the input of the quick search bar. `hiding` can outlast the hiding itself:
-    /// on Windows nothing tells `eframe` that the window is hidden.
+    /// Also called with the input of the quick search bar.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
         if self.hiding.is_some() && input.viewport_id == egui::ViewportId::ROOT {
             drop_typing(input);

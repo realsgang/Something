@@ -424,6 +424,8 @@ impl QuickBar {
     /// Hides the bar and forgets the search.
     fn hide(&mut self) {
         hotkey::hide_bar();
+        // Changes on the drives are no longer urgent.
+        self.ctx.request_repaint_of(egui::ViewportId::ROOT);
         self.is_open = false;
         self.take_foreground = None;
         self.query.clear();
@@ -665,6 +667,8 @@ impl QuickBar {
             // hotkey's own show can come before a hide from a request taken just before it, and
             // then the bar would be open but hidden. Showing a shown window again does nothing.
             hotkey::show_bar();
+            // The main window, also a hidden one, sets how soon changes on the drives show.
+            self.ctx.request_repaint_of(egui::ViewportId::ROOT);
             self.is_open = true;
             self.focus_input = true;
             self.take_foreground = Some(Instant::now());

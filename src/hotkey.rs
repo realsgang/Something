@@ -142,6 +142,10 @@ impl BarSignals {
         open
     }
 
+    pub fn is_shown(&self) -> bool {
+        self.shown.load(Ordering::Acquire)
+    }
+
     /// The bar closed itself: the next press opens it.
     pub fn closed(&self) {
         self.shown.store(false, Ordering::Release);

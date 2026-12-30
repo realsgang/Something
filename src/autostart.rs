@@ -6,7 +6,7 @@
 pub const BACKGROUND_ARG: &str = "--background";
 
 #[cfg(windows)]
-pub use platform::{Cloak, cancel_composition, is_enabled, set_enabled, window_of};
+pub use platform::{Cloak, cancel_composition, is_enabled, is_shown, set_enabled, window_of};
 
 #[cfg(windows)]
 mod platform {
@@ -124,6 +124,12 @@ mod platform {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         let RawWindowHandle::Win32(window) = cc.window_handle().ok()?.as_raw() else { return None };
         Some(window.hwnd.get())
+    }
+
+    /// Whether `window` is shown: also when it is cloaked, minimized or behind others.
+    pub fn is_shown(window: isize) -> bool {
+        // SAFETY: plain call; it is false for a window that is gone.
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible(window as HWND) != 0 }
     }
 
     /// Drops the syllable the input method is still composing in `window`, on its thread. When

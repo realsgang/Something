@@ -164,7 +164,7 @@ Folder sizes are the sum of all files below them, propagated up the parent chain
   The job collects them (a path already waiting is not queued twice, up to 16 MiB; more count as
   lost) and applies them at most once a second, waiting twenty times as long as the last batch
   took (up to 30 s), so a busy drive costs a few percent of a core at most.
-  - **Early batches.** While the window is visible (`Pace`), changes to the list itself (created,
+  - **Early batches.** While the window is visible or the quick search bar open (`Pace`), changes to the list itself (created,
     deleted, renamed; not modified) are applied 50 ms after the first of them. A `Budget` keeps
     this from costing more over time than the ordinary pace: every batch counts for twenty times
     what it took (at least 250 ms if the window got a new index), and once that adds up to more
@@ -455,6 +455,10 @@ Started at sign-in (`--background`), the window must stay hidden, yet the bar on
 main window has drawn a frame, and `eframe` shows the window after that frame. So the window is
 cloaked (`DWMWA_CLOAK`) when it is created, hidden at the end of its first pass, and uncloaked once
 it is hidden or asked for.
+
+`eframe` is not told that a window is hidden on Windows (`winit` sends no `Occluded` there), and its
+`ViewportInfo::visible` stays `None`. `SomethingApp::on_screen` therefore asks the window itself.
+While it is hidden or minimized, new indexes are not searched until it is shown again.
 
 Key presses are read before the text box takes the frame's typing but run after it (`read_keys`,
 then `run`), so a key pressed in the same frame as a character sees the new query. A click on a row
