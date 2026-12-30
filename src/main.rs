@@ -5,6 +5,8 @@ mod actions;
 mod app;
 mod autostart;
 mod editors;
+#[cfg(windows)]
+mod folder_dialog;
 mod hangul;
 #[cfg(windows)]
 mod helper_task;

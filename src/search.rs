@@ -21,7 +21,7 @@
 use crate::hangul;
 use crate::i18n::tr;
 use crate::trf;
-use crate::index::{Index, SortKey, VolumeIndex, compose, fold_case, thread_count};
+use crate::index::{Index, NONE, SortKey, VolumeIndex, compose, fold_case, thread_count, valid_name};
 use crate::memory::{OutOfMemory, try_filled, try_push, try_room};
 use crate::util::{
     SEP, TICKS_PER_SEC, add_days, local_midnight, local_midnight_today, local_today, native_separators, now_filetime, parse_date,
@@ -611,6 +611,85 @@ impl Query {
     }
 }
 
+// ─── Folders left out ───────────────────────────────────────────────────────
+
+/// A folder to leave out of the results as it is kept in [`Index::left_out`]: a name, for every
+/// folder called that, or a full path. Fails when `text` is neither.
+pub fn left_out_folder(text: &str) -> Result<String, String> {
+    let text = native_separators(text.trim().trim_matches('"').trim());
+    let folder = text.trim_end_matches(SEP);
+    let names = if !folder.contains(SEP) {
+        Some(folder)
+    } else if cfg!(windows) {
+        folder.split_once(":\\").filter(|(drive, _)| drive.len() == 1 && drive.as_bytes()[0].is_ascii_alphabetic()).map(|(_, names)| names)
+    } else {
+        folder.strip_prefix(SEP)
+    };
+    match names {
+        Some(names) if names.split(SEP).all(|name| valid_name(name) && !name.contains(char::is_control)) => Ok(folder.to_string()),
+        _ => Err(tr("Type a folder's name or its full path", "폴더 이름이나 전체 경로를 입력하세요").into()),
+    }
+}
+
+/// Puts the folders at the full path `path`, in lowercase, into `found`: several if their names
+/// differ only in case. Goes down from the root, as the name order lists equal names by folder.
+fn folders_at(v: &VolumeIndex, path: &str, found: &mut Vec<u32>) {
+    let mut drive = String::new();
+    v.write_path(0, &mut drive, true);
+    let Some(names) = path.strip_prefix(&drive) else { return };
+    found.push(0);
+    for name in names.split(SEP) {
+        for parent in std::mem::take(found) {
+            let key = |idx: u32| (v.lower_name(idx), v.entry(idx).parent);
+            let start = v.by_name.partition_point(|&idx| key(idx) < (name, parent));
+            let children = v.by_name[start..].iter().copied().take_while(|&idx| key(idx) == (name, parent));
+            found.extend(children.filter(|&idx| v.entry(idx).is_dir()));
+        }
+    }
+}
+
+/// The folders of one volume that are left out, one bit per entry. An entry is left out when it
+/// or a folder above it is marked.
+struct LeftOut(Vec<u64>);
+
+impl LeftOut {
+    /// `None` if the volume has none of `folders`. There can be thousands of them, and this runs
+    /// for every search: each costs a few binary searches, however many entries share its name.
+    fn find(v: &VolumeIndex, folders: &[String]) -> Result<Option<LeftOut>, Stop> {
+        let mut marks = Vec::new();
+        let mut found = Vec::new();
+        for folder in folders {
+            let folder = fold_case(folder);
+            found.clear();
+            if folder.contains(SEP) {
+                folders_at(v, &folder, &mut found);
+            } else {
+                let start = v.by_name.partition_point(|&idx| v.lower_name(idx) < &*folder);
+                let same_name = v.by_name[start..].iter().copied().take_while(|&idx| v.lower_name(idx) == folder);
+                found.extend(same_name.filter(|&idx| v.entry(idx).is_dir()));
+            }
+            if marks.is_empty() && !found.is_empty() {
+                marks = try_filled(v.slots().div_ceil(64), 0)?;
+            }
+            for &idx in &found {
+                marks[idx as usize / 64] |= 1 << (idx % 64);
+            }
+        }
+        Ok((!marks.is_empty()).then_some(LeftOut(marks)))
+    }
+
+    fn has(&self, v: &VolumeIndex, idx: u32) -> bool {
+        let mut cur = idx;
+        while cur != 0 && cur != NONE {
+            if self.0[cur as usize / 64] & (1 << (cur % 64)) != 0 {
+                return true;
+            }
+            cur = v.entry(cur).parent;
+        }
+        false
+    }
+}
+
 const CANCEL_CHECK: usize = 1 << 15;
 
 /// Below this many entries to test, a query runs on the calling thread alone.
@@ -635,8 +714,15 @@ impl From<TryReserveError> for Stop {
     }
 }
 
-/// Keeps the entries of `order`, all from volume `vol`, that match.
-fn filter_part(index: &Index, vol: usize, order: &[u32], q: &Query, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Vec<Hit>, Stop> {
+/// Keeps the entries of `order`, all from volume `vol`, that match and are not left out.
+fn filter_part(
+    index: &Index,
+    vol: usize,
+    order: &[u32],
+    q: &Query,
+    left_out: Option<&LeftOut>,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<Vec<Hit>, Stop> {
     let v = &index.volumes[vol];
     // A scratch's folder chain belongs to one volume, so each part starts a fresh one.
     let mut scratch = Scratch::default();
@@ -645,7 +731,7 @@ fn filter_part(index: &Index, vol: usize, order: &[u32], q: &Query, cancelled: &
         if n % CANCEL_CHECK == 0 && cancelled() {
             return Err(Stop::Cancelled);
         }
-        if q.matches(v, idx, &mut scratch) {
+        if q.matches(v, idx, &mut scratch) && !left_out.is_some_and(|l| l.has(v, idx)) {
             try_push(&mut out, Hit { vol: vol as u8, idx })?;
         }
     }
@@ -663,7 +749,8 @@ fn filter_volumes(index: &Index, q: &Query, key: SortKey, cancelled: &(dyn Fn() 
         out.extend(order.map(|idx| Hit { vol: vol as u8, idx }));
         Ok(out)
     }
-    if q.is_empty() {
+    let left_out = volumes.iter().map(|v| LeftOut::find(v, &index.left_out)).collect::<Result<Vec<_>, _>>()?;
+    if q.is_empty() && left_out.iter().all(Option::is_none) {
         return volumes.iter().enumerate().map(|(vol, v)| hits(vol, v.len(), v.order(key).iter().copied())).collect();
     }
     // Paths are cheap to build in path order, where each one extends or shortens the last
@@ -682,7 +769,7 @@ fn filter_volumes(index: &Index, q: &Query, key: SortKey, cancelled: &(dyn Fn() 
     let workers = threads.min(parts.len());
 
     let found: Vec<Result<Vec<Hit>, Stop>> = if workers <= 1 {
-        parts.iter().map(|&(vol, part)| filter_part(index, vol, part, q, cancelled)).collect()
+        parts.iter().map(|&(vol, part)| filter_part(index, vol, part, q, left_out[vol].as_ref(), cancelled)).collect()
     } else {
         // Each worker takes the next part until none are left.
         let next = AtomicUsize::new(0);
@@ -691,7 +778,7 @@ fn filter_volumes(index: &Index, q: &Query, key: SortKey, cancelled: &(dyn Fn() 
             loop {
                 let i = next.fetch_add(1, AtomicOrdering::Relaxed);
                 let Some(&(vol, part)) = parts.get(i) else { break };
-                mine.push((i, filter_part(index, vol, part, q, cancelled)));
+                mine.push((i, filter_part(index, vol, part, q, left_out[vol].as_ref(), cancelled)));
             }
             mine
         };
@@ -943,6 +1030,7 @@ pub type Ranker = Box<dyn Fn(&Index, &[Hit], &str) -> Vec<Hit> + Send>;
 #[derive(Default)]
 struct EverythingCache {
     snapshot: Vec<std::sync::Weak<VolumeIndex>>,
+    left_out: Arc<[String]>,
     /// Least recently used first.
     lists: Vec<(Sort, Arc<Vec<Hit>>)>,
 }
@@ -952,12 +1040,15 @@ impl EverythingCache {
     /// enough to flip a column between ascending and descending.
     const KEEP: usize = 2;
 
-    /// Forgets the cached lists unless `volumes` is the snapshot they belong to.
-    fn use_snapshot(&mut self, volumes: &[Arc<VolumeIndex>]) {
-        let same = self.snapshot.len() == volumes.len()
+    /// Forgets the cached lists unless `index` is the snapshot they belong to.
+    fn use_snapshot(&mut self, index: &Index) {
+        let volumes = &index.volumes;
+        let same = self.left_out == index.left_out
+            && self.snapshot.len() == volumes.len()
             && self.snapshot.iter().zip(volumes).all(|(a, b)| std::ptr::eq(a.as_ptr(), Arc::as_ptr(b)));
         if !same {
             self.snapshot = volumes.iter().map(Arc::downgrade).collect();
+            self.left_out = Arc::clone(&index.left_out);
             self.lists.clear();
         }
     }
@@ -1044,7 +1135,7 @@ impl Searcher {
                     // an error instead of leaving the caller waiting, and the thread goes on: the
                     // cache only changes once a search has finished, so nothing is left half done.
                     let answer = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                        everything.use_snapshot(&req.index.volumes);
+                        everything.use_snapshot(&req.index);
                         let (hits, error) = match Query::parse(&req.text, req.options) {
                             Ok(q) if q.is_empty() => match everything.get(req.sort) {
                                 Some(hits) => (hits, None),
@@ -1364,16 +1455,19 @@ mod tests {
     fn unfiltered_cache_tracks_its_snapshot_without_keeping_it() {
         let old = Arc::new(sample());
         let mut cache = EverythingCache::default();
-        cache.use_snapshot(std::slice::from_ref(&old));
+        let snapshot = |volume: &Arc<VolumeIndex>| Index::default().with_volume(Arc::clone(volume));
+        cache.use_snapshot(&snapshot(&old));
         cache.insert(Sort::default(), Arc::new(Vec::new()));
         assert_eq!(Arc::strong_count(&old), 1, "the cache must not keep the index alive");
         assert_eq!(Arc::weak_count(&old), 1, "but must keep its allocation");
-        cache.use_snapshot(std::slice::from_ref(&old));
+        cache.use_snapshot(&snapshot(&old));
         assert!(cache.get(Sort::default()).is_some());
+        cache.use_snapshot(&snapshot(&old).leaving_out(vec!["src".into()]));
+        assert!(cache.get(Sort::default()).is_none(), "other folders are left out");
 
         drop(old);
         let new = Arc::new(sample());
-        cache.use_snapshot(std::slice::from_ref(&new));
+        cache.use_snapshot(&snapshot(&new));
         assert!(cache.get(Sort::default()).is_none());
     }
 
@@ -1384,7 +1478,7 @@ mod tests {
         let sort = |key, descending| Sort { key, descending, folders_last: false };
         let (name, name_desc, size) = (sort(SortKey::Name, false), sort(SortKey::Name, true), sort(SortKey::Size, false));
         let mut cache = EverythingCache::default();
-        cache.use_snapshot(&[Arc::new(sample())]);
+        cache.use_snapshot(&Index::default().with_volume(Arc::new(sample())));
         cache.insert(name, Arc::new(Vec::new()));
         cache.insert(name_desc, Arc::new(Vec::new()));
         assert!(cache.get(name).is_some(), "using a list keeps it");
@@ -1392,6 +1486,97 @@ mod tests {
         assert!(cache.get(name_desc).is_none(), "the least recently used list is dropped");
         assert!(cache.get(name).is_some());
         assert!(cache.get(size).is_some());
+    }
+
+    #[test]
+    fn folders_are_left_out_by_name_or_path() {
+        let volume = |letter| {
+            let mut b = VolumeBuilder::new(letter);
+            let app = b.push("App", 0, ATTR_DIRECTORY, 0, 0);
+            let modules = b.push("Node_Modules", app, ATTR_DIRECTORY, 0, 0);
+            let deep = b.push("deep", modules, ATTR_DIRECTORY, 0, 0);
+            b.push("x1.js", deep, 0, 1, 0);
+            b.push("x2.js", app, 0, 2, 0);
+            // A file of that name, and a folder whose name only contains it.
+            b.push("node_modules", 0, 0, 3, 0);
+            let other = b.push("node_modules2", 0, ATTR_DIRECTORY, 0, 0);
+            b.push("x3.js", other, 0, 4, 0);
+            Arc::new(b.finish(Source::Walk, Duration::ZERO).unwrap())
+        };
+        let index = Index::default().with_volume(volume('C'));
+        let index = if cfg!(windows) { index.with_volume(volume('D')) } else { index };
+        let drives = index.volumes.len();
+        let found = |folders: &[&str], text: &str, key| {
+            let folders = folders.iter().map(|f| left_out_folder(&native(f)).unwrap()).collect();
+            let index = index.leaving_out(folders);
+            let q = Query::parse(text, SearchOptions::default()).unwrap();
+            let hits = search(&index, &q, Sort { key, ..Sort::default() }, &|| false).unwrap();
+            hits.iter().map(|h| index.volume(h.vol).full_path(h.idx)).collect::<Vec<_>>()
+        };
+        for key in [SortKey::Name, SortKey::Path, SortKey::Size, SortKey::Modified] {
+            assert_eq!(found(&[], "", key).len(), 8 * drives);
+            // The folder itself goes too, whatever its case.
+            assert_eq!(found(&["node_modules"], "", key).len(), 5 * drives, "{key:?}");
+            assert_eq!(found(&["node_modules"], "x", key).len(), 2 * drives, "{key:?}");
+            assert_eq!(found(&["node_modules"], "path:deep", key).len(), 0, "{key:?}");
+            assert_eq!(found(&["missing", r"C:\deep"], "", key).len(), 8 * drives, "{key:?}");
+            // Only that folder, on that drive.
+            assert_eq!(found(&[r"c:\app\node_modules\"], "", key).len(), 8 * drives - 3, "{key:?}");
+        }
+        assert_eq!(found(&["deep", "app"], "x", SortKey::Name).len(), drives);
+    }
+
+    /// Each path was compared with every folder of the same name, for every search: this took
+    /// 25 million comparisons.
+    #[test]
+    fn thousands_of_left_out_folders_do_not_slow_searches_down() {
+        const COUNT: u32 = 5_000;
+        let mut b = VolumeBuilder::new('C');
+        for i in 0..COUNT {
+            let project = b.push(&format!("Project{i}"), 0, ATTR_DIRECTORY, 0, 0);
+            let src = b.push("src", project, ATTR_DIRECTORY, 0, 0);
+            b.push("main.rs", src, 0, 1, 0);
+        }
+        let folders = (0..COUNT).map(|i| native(&format!(r"C:\project{i}\src"))).collect();
+        let index = Index::default().with_volume(Arc::new(b.finish(Source::Walk, Duration::ZERO).unwrap())).leaving_out(folders);
+        let start = Instant::now();
+        for (text, expected) in [("", COUNT as usize), ("main", 0), ("project", COUNT as usize)] {
+            let q = Query::parse(text, SearchOptions::default()).unwrap();
+            assert_eq!(search(&index, &q, Sort::default(), &|| false).unwrap().len(), expected);
+        }
+        let took = start.elapsed();
+        println!("3 searches took {took:?}");
+        assert!(took < Duration::from_millis(500), "{took:?}");
+    }
+
+    #[test]
+    fn folders_that_differ_in_case_are_all_left_out() {
+        let mut b = VolumeBuilder::new('C');
+        for name in ["Docs", "docs"] {
+            let dir = b.push(name, 0, ATTR_DIRECTORY, 0, 0);
+            let sub = b.push("a", dir, ATTR_DIRECTORY, 0, 0);
+            b.push("x.txt", sub, 0, 1, 0);
+        }
+        let index = Index::default().with_volume(Arc::new(b.finish(Source::Walk, Duration::ZERO).unwrap()));
+        let index = index.leaving_out(vec![native(r"C:\DOCS\a")]);
+        let q = Query::parse("", SearchOptions::default()).unwrap();
+        assert_eq!(search(&index, &q, Sort::default(), &|| false).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_folder_to_leave_out_is_a_name_or_a_full_path() {
+        assert_eq!(left_out_folder(" node_modules "), Ok("node_modules".into()));
+        assert_eq!(left_out_folder(&native("\"C:\\My files\\\"")), Ok(native(r"C:\My files")));
+        for bad in ["", "  ", ".", "..", "a/b", "a/../b", "/"] {
+            assert!(left_out_folder(bad).is_err(), "`{bad}`");
+        }
+        if cfg!(windows) {
+            assert_eq!(left_out_folder("d:/a/b/"), Ok(r"d:\a\b".into()));
+            // A whole drive is left out with its checkbox.
+            for bad in ["C:", r"C:\", r"\\server\share", r"C:\a\\b", r"CD:\a", r"C:\..\a"] {
+                assert!(left_out_folder(bad).is_err(), "`{bad}`");
+            }
+        }
     }
 
     fn run(text: &str, opts: SearchOptions, sort: Sort) -> Result<Vec<String>, String> {

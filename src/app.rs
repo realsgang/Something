@@ -10,16 +10,16 @@ use crate::i18n::{Language, tr};
 use crate::icons::{IconStyle, Icons};
 use crate::trf;
 use crate::hotkey::{self, Background, BarSignals, DEFAULT_HOTKEY, Hotkey, Opens};
-use crate::index::{ATTR_HIDDEN, ATTR_SYSTEM, Index, SortKey, Source, data_dir};
+use crate::index::{ATTR_HIDDEN, ATTR_SYSTEM, Index, SortKey, Source, data_dir, fold_case};
 use crate::indexer::{Drive, Indexer, Phase, Update, fixed_drives};
 use crate::mft_helper::MftHelper;
 use crate::memory;
 use crate::preview::{Content, Preview, PreviewLoader, SaveError};
 use crate::quick_bar::{self, QuickBar};
-use crate::search::{Hit, Item, SearchOptions, Searcher, Sort, find_hit, find_row};
+use crate::search::{Hit, Item, SearchOptions, Searcher, Sort, find_hit, find_row, left_out_folder};
 use crate::session_end::SessionEnd;
 use crate::web_search::Engines;
-use crate::util::{format_local, format_size, fs_path, group_digits, volume_name, win32_alias};
+use crate::util::{format_local, format_size, fs_path, group_digits, native_separators, volume_name, win32_alias};
 use eframe::egui::{self, Align, Color32, Key, Layout, Modifiers, RichText};
 use egui_extras::{Column, TableBuilder};
 use std::collections::{BTreeSet, HashSet};
@@ -32,6 +32,7 @@ const KEY_EDITOR: &str = "editor_command";
 /// What 0.1.0 stored: the editor command in use, chosen or not.
 const KEY_EDITOR_IN_USE: &str = "editor";
 const KEY_EXCLUDED: &str = "excluded_drives";
+const KEY_LEFT_OUT: &str = "left_out_folders";
 
 /// Whether `c` names a volume on this platform: a drive letter on Windows, `/` (the one volume
 /// `indexer` reports) elsewhere.
@@ -92,11 +93,16 @@ enum Pending {
     SessionEnd,
 }
 
+/// How many left-out folders Settings shows at once.
+const LEFT_OUT_ROWS: usize = 8;
+
 /// The result the context menu was opened on. The menu stays where it opened while live updates
 /// move the rows under it, so its commands go by this and not by the row.
 struct RowMenu {
     item: Item,
     is_dir: bool,
+    /// See [`folder_of`].
+    folder: Option<String>,
 }
 
 /// The row `item` is in: usually still `row`, where it was last seen.
@@ -366,6 +372,7 @@ enum RowAction {
     EditExternal,
     CopyPath,
     CopyName,
+    LeaveOut,
     #[cfg(windows)]
     Rename,
     #[cfg(windows)]
@@ -529,6 +536,16 @@ pub struct SomethingApp {
     /// shares; each waits there for the confirmation.
     editor_resolved: (std::sync::mpsc::Sender<EditorConfirm>, std::sync::mpsc::Receiver<EditorConfirm>),
     excluded: BTreeSet<char>,
+    /// The Settings field for another folder to leave out, and what is wrong with it.
+    new_left_out: String,
+    new_left_out_error: Option<String>,
+    /// What the list of these folders in Settings is narrowed to.
+    left_out_filter: String,
+    /// Scroll that list to its end, where a folder was added.
+    show_last_left_out: bool,
+    /// The folder chosen in the dialog for that, while it is open; none when it was cancelled.
+    #[cfg(windows)]
+    picking_left_out: Option<std::sync::mpsc::Receiver<std::io::Result<Option<String>>>>,
     max_age_minutes: u64,
     show_settings: bool,
     /// Settings was shown on the last pass, so that closing it, however it happens, is noticed.
@@ -582,6 +599,8 @@ impl SomethingApp {
         let get = |key: &str| cc.storage.and_then(|s| s.get_string(key));
         let editor = chosen_editor(get(KEY_EDITOR), get(KEY_EDITOR_IN_USE)).unwrap_or_else(actions::default_editor);
         let excluded: BTreeSet<char> = get(KEY_EXCLUDED).unwrap_or_default().chars().filter(|&c| is_volume_id(c)).collect();
+        // One per line.
+        let left_out = get(KEY_LEFT_OUT).unwrap_or_default().lines().filter_map(|f| left_out_folder(f).ok()).collect();
         // Clamped like the settings field, so an edited value cannot overflow the duration.
         let max_age_minutes = get(KEY_MAX_AGE).and_then(|s| s.parse().ok()).unwrap_or(60).min(MAX_AGE_LIMIT_MINUTES);
         let show_preview = get(KEY_PREVIEW).is_none_or(|s| s == "1");
@@ -631,7 +650,7 @@ impl SomethingApp {
             searcher,
             drives,
             drive_search: None,
-            index: Index::default(),
+            index: Index::default().leaving_out(left_out),
             query: String::new(),
             options,
             options_before_bar: None,
@@ -722,6 +741,12 @@ impl SomethingApp {
             shell_errors,
             editor_resolved: std::sync::mpsc::channel(),
             excluded,
+            new_left_out: String::new(),
+            new_left_out_error: None,
+            left_out_filter: String::new(),
+            show_last_left_out: false,
+            #[cfg(windows)]
+            picking_left_out: None,
             max_age_minutes,
             show_settings: false,
             settings_shown: false,
@@ -1489,6 +1514,16 @@ impl SomethingApp {
                 self.set_status(tr("Copied name", "이름을 복사했습니다"));
                 Ok(())
             }
+            RowAction::LeaveOut => {
+                if let Some(folder) = folder_of(&self.shown, hit) {
+                    self.set_status(trf!(
+                        "Left out of the results: {folder} (undo in Settings → Index)",
+                        "검색에서 제외했습니다: {folder} (설정 → 인덱스에서 되돌릴 수 있습니다)"
+                    ));
+                    self.leave_out(folder);
+                }
+                Ok(())
+            }
             RowAction::EditInline => {
                 if !self.show_preview {
                     self.show_preview = true;
@@ -1574,6 +1609,8 @@ impl SomethingApp {
                 confirm => self.editor_confirm = Some(confirm),
             }
         }
+        #[cfg(windows)]
+        self.poll_left_out_dialog();
         while let Ok(found) = self.editors_found.1.try_recv() {
             match found {
                 editors::Found::Installed(installed) => self.editors = Some(installed),
@@ -2316,10 +2353,11 @@ impl SomethingApp {
                     }
                     if resp.secondary_clicked() {
                         right_click = true;
-                        row_menu = Some(RowMenu { item: Item::of(&self.shown, hit), is_dir: e.is_dir() });
+                        row_menu = Some(RowMenu { item: Item::of(&self.shown, hit), is_dir: e.is_dir(), folder: folder_of(&self.shown, hit) });
                     }
                     resp.context_menu(|ui| {
                         let is_dir = row_menu.as_ref().is_some_and(|menu| menu.is_dir);
+                        let folder = row_menu.as_ref().and_then(|menu| menu.folder.as_ref());
                         let items = [
                             (tr("Open", "열기"), RowAction::Open),
                             (tr("Show in folder", "폴더에서 보기"), RowAction::Reveal),
@@ -2327,15 +2365,21 @@ impl SomethingApp {
                             (tr("Open in external editor", "외부 편집기로 열기"), RowAction::EditExternal),
                             (tr("Copy full path", "전체 경로 복사"), RowAction::CopyPath),
                             (tr("Copy name", "이름 복사"), RowAction::CopyName),
+                            (tr("Leave this folder out of the results", "이 폴더 검색에서 제외"), RowAction::LeaveOut),
                             (tr("Properties", "속성"), RowAction::Properties),
                         ];
                         for (label, act) in items {
                             if matches!(act, RowAction::EditInline | RowAction::EditExternal) && is_dir
                                 || matches!(act, RowAction::Properties) && !cfg!(windows)
+                                || matches!(act, RowAction::LeaveOut) && folder.is_none()
                             {
                                 continue;
                             }
-                            if ui.button(label).clicked() {
+                            let mut button = ui.button(label);
+                            if let (RowAction::LeaveOut, Some(folder)) = (act, folder) {
+                                button = button.on_hover_text(folder);
+                            }
+                            if button.clicked() {
                                 menu_action = Some((i, act));
                                 ui.close();
                             }
@@ -2779,6 +2823,155 @@ impl SomethingApp {
         }
     }
 
+    fn left_out_settings(&mut self, ui: &mut egui::Ui) {
+        let folders = Arc::clone(&self.index.left_out);
+        let title = tr("Folders to leave out of the results", "검색에서 뺄 폴더");
+        ui.strong(if folders.is_empty() { title.to_string() } else { format!("{title} ({})", group_digits(folders.len())) });
+        // A long list can be searched.
+        let mut narrowed = false;
+        if folders.len() > LEFT_OUT_ROWS {
+            let filter = ui.add(
+                egui::TextEdit::singleline(&mut self.left_out_filter)
+                    .hint_text(tr("Find in this list", "목록에서 찾기"))
+                    .desired_width(f32::INFINITY),
+            );
+            narrowed = filter.changed();
+        } else {
+            self.left_out_filter.clear();
+        }
+        let listed = left_out_matches(&folders, &self.left_out_filter);
+        let mut removed = None;
+        ui.scope(|ui| {
+            // Always visible, unlike elsewhere: nothing else shows that there is more.
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+            let row_height = ui.spacing().interact_size.y;
+            let row = row_height + ui.spacing().item_spacing.y;
+            let mut list = egui::ScrollArea::vertical().id_salt("left-out").max_height(row * LEFT_OUT_ROWS as f32);
+            list = list.auto_shrink([false, true]).animated(false);
+            if narrowed {
+                list = list.vertical_scroll_offset(0.0);
+            }
+            let show_last = std::mem::take(&mut self.show_last_left_out);
+            // Only the rows in view are laid out.
+            list.show_rows(ui, row_height, listed.len(), |ui, rows| {
+                if show_last {
+                    // An offset past the end of a list that was shorter until now would spring back.
+                    let bottom = ui.max_rect().top() + row * (listed.len() - rows.start) as f32 - 2.0 * ui.spacing().item_spacing.y;
+                    ui.scroll_to_rect(egui::Rect::from_min_max(egui::pos2(ui.max_rect().left(), bottom), egui::pos2(ui.max_rect().right(), bottom)), Some(Align::BOTTOM));
+                }
+                for &i in &listed[rows] {
+                    ui.horizontal(|ui| {
+                        if ui.small_button(tr("Remove", "삭제")).clicked() {
+                            removed = Some(i);
+                        }
+                        ui.add(egui::Label::new(&folders[i]).truncate());
+                    });
+                }
+            });
+        });
+        if listed.is_empty() && !folders.is_empty() {
+            ui.weak(tr("Not in this list", "목록에 없습니다"));
+        }
+        if let Some(i) = removed {
+            let mut folders = self.index.left_out.to_vec();
+            folders.remove(i);
+            self.set_left_out(folders);
+        }
+        ui.horizontal(|ui| {
+            let example = if cfg!(windows) { r"node_modules, D:\Backup" } else { "node_modules, /home/me/backup" };
+            let field = ui.add(egui::TextEdit::singleline(&mut self.new_left_out).hint_text(example).desired_width(240.0)).on_hover_text(tr(
+                "A name leaves out every folder called that, a full path only that folder",
+                "이름을 적으면 그 이름의 폴더를 모두, 전체 경로를 적으면 그 폴더만 뺍니다",
+            ));
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.button(tr("Add", "추가")).clicked() || entered {
+                self.add_left_out();
+            }
+            #[cfg(windows)]
+            if ui.add_enabled(self.picking_left_out.is_none(), egui::Button::new(tr("Browse…", "찾아보기…"))).clicked() {
+                self.browse_left_out(ui.ctx());
+            }
+        });
+        if let Some(err) = &self.new_left_out_error {
+            ui.colored_label(ui.visuals().error_fg_color, err);
+        }
+    }
+
+    /// Leaves out the folder in the Settings field too.
+    fn add_left_out(&mut self) {
+        match left_out_folder(&self.new_left_out) {
+            Ok(folder) => {
+                self.leave_out(folder);
+                self.new_left_out.clear();
+            }
+            Err(e) => self.new_left_out_error = Some(e),
+        }
+    }
+
+    fn leave_out(&mut self, folder: String) {
+        self.new_left_out_error = None;
+        let mut folders = self.index.left_out.to_vec();
+        if !folders.iter().any(|f| fold_case(f) == fold_case(&folder)) {
+            folders.push(folder);
+            self.set_left_out(folders);
+            self.left_out_filter.clear();
+            self.show_last_left_out = true;
+        }
+    }
+
+    /// Asks for a folder in a dialog; the answer arrives in [`Self::poll_left_out_dialog`].
+    #[cfg(windows)]
+    fn browse_left_out(&mut self, ctx: &egui::Context) {
+        let owner = editors::front_window();
+        let title = tr("Choose a folder to leave out of the results", "검색에서 뺄 폴더 선택");
+        let (tx, picked) = std::sync::mpsc::channel();
+        let repaint = ctx.clone();
+        let started = actions::in_background(
+            move || {
+                let _ = tx.send(crate::folder_dialog::pick(owner, title));
+                repaint.request_repaint();
+                Ok(())
+            },
+            |_| {},
+        );
+        match started {
+            Ok(()) => self.picking_left_out = Some(picked),
+            Err(e) => self.new_left_out_error = Some(trf!("Failed: {e}", "실패: {e}")),
+        }
+    }
+
+    #[cfg(windows)]
+    fn poll_left_out_dialog(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(picked) = &self.picking_left_out else { return };
+        let picked = match picked.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Ok(None),
+            Ok(picked) => picked,
+        };
+        self.picking_left_out = None;
+        match picked {
+            Ok(None) => {}
+            Ok(Some(path)) => match left_out_folder(&path) {
+                Ok(folder) => self.leave_out(folder),
+                // A whole drive or a network share.
+                Err(_) => {
+                    self.new_left_out_error = Some(trf!(
+                        "{path} is not a folder on an indexed drive. To leave out a whole drive, clear its box above.",
+                        "{path}은(는) 인덱싱하는 드라이브의 폴더가 아닙니다. 드라이브 전체를 빼려면 위에서 체크를 끄세요."
+                    ));
+                }
+            },
+            Err(e) => self.new_left_out_error = Some(trf!("Could not choose the folder: {e}", "폴더를 선택할 수 없습니다: {e}")),
+        }
+    }
+
+    fn set_left_out(&mut self, folders: Vec<String>) {
+        self.index = self.index.leaving_out(folders);
+        self.publish_index();
+        self.submit_search();
+    }
+
     fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings;
         let tab_before = self.settings_tab;
@@ -2903,6 +3096,9 @@ impl SomethingApp {
                             changed_drives.push((d.letter, on));
                         }
                     }
+                    ui.add_space(10.0);
+
+                    self.left_out_settings(ui);
                     ui.add_space(10.0);
 
                     ui.strong(tr("Index", "인덱스"));
@@ -3182,6 +3378,21 @@ fn show_content(ui: &mut egui::Ui, content: &mut Content, icons: &Icons) {
     }
 }
 
+/// Which of the left-out `folders` contain `filter`, in any case.
+fn left_out_matches(folders: &[String], filter: &str) -> Vec<usize> {
+    let filter = fold_case(&native_separators(filter.trim())).into_owned();
+    (0..folders.len()).filter(|&i| filter.is_empty() || fold_case(&folders[i]).contains(&filter)).collect()
+}
+
+/// The folder that is `hit`, or that `hit` is in, as one to leave out of the results. None in the
+/// root of a drive.
+fn folder_of(index: &Index, hit: Hit) -> Option<String> {
+    let v = index.volume(hit.vol);
+    let path = if v.entry(hit.idx).is_dir() { v.full_path(hit.idx) } else { v.parent_path(hit.idx) };
+    // A name the setting cannot hold, such as one ending in a space, would come back as another.
+    left_out_folder(&path).ok().filter(|folder| *folder == path)
+}
+
 /// Another volume took `drive`'s letter: its details replace the old volume's in `drives` (so a
 /// later re-index is of the new volume), and the old volume's files leave the index, which is
 /// returned.
@@ -3430,6 +3641,7 @@ impl eframe::App for SomethingApp {
         storage.set_string(KEY_ALWAYS_FAST, if self.always_fast { "1" } else { "0" }.into());
         storage.set_string(KEY_ICONS, self.icons.style().key().into());
         storage.set_string(KEY_EXCLUDED, self.excluded.iter().collect());
+        storage.set_string(KEY_LEFT_OUT, self.index.left_out.join("\n"));
         storage.set_string(KEY_MAX_AGE, self.max_age_minutes.to_string());
         storage.set_string(KEY_PREVIEW, if self.show_preview { "1" } else { "0" }.into());
         let options = options_to_save(self.options, self.options_before_bar);
@@ -3518,6 +3730,84 @@ mod tests {
 
     fn selected_name(app: &SomethingApp) -> Option<&str> {
         app.selected.map(|hit| app.shown.volume(hit.vol).name(hit.idx))
+    }
+
+    #[test]
+    fn a_folder_left_out_in_settings_leaves_the_results_at_once() {
+        let mut app = app_showing(&["a1.txt"], "a");
+        let mut b = crate::index::VolumeBuilder::new('C');
+        let dir = b.push("Cache", 0, crate::index::ATTR_DIRECTORY, 0, 0);
+        b.push("a1.txt", dir, 0, 0, 0);
+        b.push("a2.txt", 0, 0, 0, 0);
+        let volume = Arc::new(b.finish(Source::Walk, Duration::ZERO).unwrap());
+        app.index = app.index.with_volume(Arc::clone(&volume));
+        search(&mut app);
+        assert_eq!(app.hits.len(), 3);
+
+        app.new_left_out = "cache".into();
+        app.add_left_out();
+        search(&mut app);
+        assert_eq!((app.hits.len(), app.new_left_out.as_str()), (1, ""));
+        app.new_left_out = "CACHE".into();
+        app.add_left_out();
+        assert_eq!(*app.index.left_out, ["cache".to_string()], "it is there already");
+        app.new_left_out = "a/b".into();
+        app.add_left_out();
+        assert!(app.new_left_out_error.is_some() && app.new_left_out == "a/b");
+
+        // The same from the dialog, which keeps what is typed in the field.
+        #[cfg(windows)]
+        {
+            let mut pick = |answer| {
+                let (tx, picked) = std::sync::mpsc::channel();
+                app.picking_left_out = Some(picked);
+                app.poll_left_out_dialog();
+                assert!(app.picking_left_out.is_some(), "the dialog is still open");
+                tx.send(answer).unwrap();
+                app.poll_left_out_dialog();
+                assert!(app.picking_left_out.is_none());
+                (app.index.left_out.to_vec(), app.new_left_out_error.is_some())
+            };
+            let folders = |all: &[&str]| all.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+            assert_eq!(pick(Ok(Some(r"C:\Docs".into()))), (folders(&["cache", r"C:\Docs"]), false));
+            assert_eq!(pick(Ok(Some(r"D:\".into()))), (folders(&["cache", r"C:\Docs"]), true));
+            assert_eq!(pick(Ok(None)).0.len(), 2);
+            assert_eq!(app.new_left_out, "a/b");
+        }
+
+        // From the menu of a result: its folder, or the folder it is.
+        app.set_left_out(Vec::new());
+        search(&mut app);
+        let ctx = egui::Context::default();
+        let row_of = |app: &SomethingApp, path: &str| (0..app.hits.len()).find(|&row| app.path_in(row) == crate::util::native(path)).unwrap();
+        for path in [r"C:\Cache\a1.txt", r"C:\Cache"] {
+            let row = row_of(&app, path);
+            app.request_select(row);
+            app.run_action(RowAction::LeaveOut, &ctx);
+            assert_eq!(*app.index.left_out, [crate::util::native(r"C:\Cache")], "{path}");
+            search(&mut app);
+            assert_eq!(app.hits.len(), 1);
+            app.set_left_out(Vec::new());
+            search(&mut app);
+        }
+        // The list in Settings, narrowed.
+        let folders = [crate::util::native(r"C:\Work\Old"), "old".into(), "Cache".into()];
+        assert_eq!(left_out_matches(&folders, ""), [0, 1, 2]);
+        assert_eq!(left_out_matches(&folders, " OLD "), [0, 1]);
+        assert_eq!(left_out_matches(&folders, "work/old"), [0]);
+        assert!(left_out_matches(&folders, "none").is_empty());
+        // Not the whole drive.
+        let row = row_of(&app, r"C:\a2.txt");
+        assert_eq!(folder_of(&app.shown, app.hits[row]), None);
+        app.set_left_out(vec!["cache".into()]);
+
+        // Also of a drive that is indexed again.
+        app.index = app.index.without_volume('C').with_volume(volume);
+        search(&mut app);
+        assert_eq!(app.hits.len(), 1);
+        app.set_left_out(Vec::new());
+        search(&mut app);
+        assert_eq!(app.hits.len(), 3);
     }
 
     /// Enter just after a live update had removed the selected file opened the first result.
@@ -3965,6 +4255,59 @@ mod tests {
         app.editor = "code -n".into();
         assert!(position(&mut app, "code -n").is_some());
         assert_eq!(app.editor, "code -n");
+    }
+
+    /// Adding a folder while the list was narrowed left it scrolling up by itself, as egui sprang
+    /// back to where the short list ended, and made it narrower.
+    #[test]
+    fn a_long_list_of_left_out_folders_shows_the_one_just_added() {
+        fn texts(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<(String, egui::Rect)>) {
+            match shape {
+                egui::Shape::Text(t) if clip.contains(t.visual_bounding_rect().center()) => {
+                    out.push((t.galley.text().to_string(), t.visual_bounding_rect()));
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, clip, out)),
+                _ => {}
+            }
+        }
+        let mut app = app_showing(&[], "");
+        app.set_left_out((0..3000).map(|i| format!("folder{i}")).collect());
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let mut width = 0.0;
+        let mut frames = |app: &mut SomethingApp, count| {
+            let mut shown = Vec::new();
+            for _ in 0..count {
+                time += 1.0 / 60.0;
+                let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 600.0)));
+                let input = egui::RawInput { screen_rect, time: Some(time), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| {
+                    app.left_out_settings(ui);
+                    width = ui.min_rect().width();
+                });
+                output.textures_delta.clear();
+                shown.clear();
+                output.shapes.iter().for_each(|s| texts(&s.shape, s.clip_rect, &mut shown));
+            }
+            shown.iter().map(|(text, _)| text.clone()).filter(|text| text.starts_with("folder")).collect::<Vec<_>>()
+        };
+        let shown = frames(&mut app, 30);
+        assert_eq!((shown.len(), shown[0].as_str()), (LEFT_OUT_ROWS, "folder0"));
+
+        app.left_out_filter = "R299".into();
+        let shown = frames(&mut app, 30);
+        assert_eq!((shown.len(), shown[0].as_str()), (LEFT_OUT_ROWS, "folder299"));
+
+        app.new_left_out = "folder-new".into();
+        app.add_left_out();
+        for wait in [30, 120] {
+            let shown = frames(&mut app, wait);
+            assert_eq!((shown.len(), shown.last().unwrap().as_str()), (LEFT_OUT_ROWS, "folder-new"));
+        }
+
+        // Narrowed from there, the list starts at the top again.
+        app.left_out_filter = "folder1".into();
+        assert_eq!(frames(&mut app, 30)[0], "folder1");
     }
 
     /// The names of the selected results, as the list highlights them.

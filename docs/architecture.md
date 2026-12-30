@@ -9,6 +9,7 @@
 | `src/watch.rs` | Follows a drive's changes with `ReadDirectoryChangesW` (Windows, no admin) |
 | `src/mft.rs` | NTFS master file table reader (administrator) |
 | `src/mft_helper.rs` | The elevated helper process that runs `mft.rs` for the unelevated window, and its pipe protocol |
+| `src/folder_dialog.rs` | Windows' folder dialog, for choosing a folder to leave out |
 | `src/helper_task.rs` | The scheduled task that starts the helper without a UAC prompt each time (Windows) |
 | `src/walk.rs` | Parallel directory walk (fallback, no admin) |
 | `src/indexer.rs` | Drive discovery and background (re)indexing per drive |
@@ -351,11 +352,18 @@ thread while the thread budget lasts, so the merge also runs no more threads tha
 once (path order just concatenates drives in letter order). When folder sizes are ignored, one more
 pass over a size-ordered list moves the folders behind the files.
 
+Folders left out in Settings stay in the index: `Index::left_out` carries their names and paths, so
+a change needs no indexing and works the same for the MFT, the folder scan, caches and live
+updates. Each search first finds them in every drive's name order, by binary search, and marks them
+in a bitmap. A path is followed down from the root this way, as equal names are ordered by folder, so
+thousands of left-out folders cost little even if many share a name. An entry that matches the query is then dropped if it or a folder above it is marked.
+An empty query is filtered this way too, unless a drive has none of the folders.
+
 The `Searcher` runs on a background thread. Every keystroke submits a request with a new
 generation number; running searches check it periodically and abandon stale work, and only the
 newest result is shown. Each response carries the `Index` snapshot its hits refer to, so the UI
 never mixes ids from different snapshots. The unfiltered lists of the last two sort orders used
-are cached per snapshot, so clearing the query is instant. A panic while answering a request (in
+are cached per snapshot and set of left-out folders, so clearing the query is instant. A panic while answering a request (in
 a filter worker, the merge or the ranker) is caught on the searcher's thread and answered with an
 error for that generation; the thread keeps serving later requests. So is a search whose hits there
 is no memory for, after another try without the cached lists. If the thread is gone anyway,

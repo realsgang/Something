@@ -200,6 +200,9 @@ pub enum SortKey {
 #[derive(Clone, Default)]
 pub struct Index {
     pub volumes: Vec<Arc<VolumeIndex>>,
+    /// Folders whose contents searches leave out, as [`crate::search::left_out_folder`] returns
+    /// them. They stay in the volumes, so changing them takes effect without indexing again.
+    pub left_out: Arc<[String]>,
 }
 
 impl Index {
@@ -221,13 +224,18 @@ impl Index {
             .collect();
         volumes.push(volume);
         volumes.sort_by_key(|v| v.letter);
-        Index { volumes }
+        Index { volumes, left_out: Arc::clone(&self.left_out) }
     }
 
     pub fn without_volume(&self, letter: char) -> Index {
         Index {
             volumes: self.volumes.iter().filter(|v| v.letter != letter).cloned().collect(),
+            left_out: Arc::clone(&self.left_out),
         }
+    }
+
+    pub fn leaving_out(&self, folders: Vec<String>) -> Index {
+        Index { volumes: self.volumes.clone(), left_out: folders.into() }
     }
 }
 
