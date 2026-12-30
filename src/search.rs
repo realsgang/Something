@@ -1566,7 +1566,7 @@ mod tests {
     #[test]
     fn a_folder_to_leave_out_is_a_name_or_a_full_path() {
         assert_eq!(left_out_folder(" node_modules "), Ok("node_modules".into()));
-        assert_eq!(left_out_folder(&native("\"C:\\My files\\\"")), Ok(native(r"C:\My files")));
+        assert_eq!(left_out_folder(&format!("\"{}\"", native("C:\\My files\\"))), Ok(native(r"C:\My files")));
         for bad in ["", "  ", ".", "..", "a/b", "a/../b", "/"] {
             assert!(left_out_folder(bad).is_err(), "`{bad}`");
         }
